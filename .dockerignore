@@ -1,0 +1,66 @@
+# Что не попадает в контекст сборки. Всё, что здесь не исключено, уезжает
+# демону и может оказаться в слое образа, поэтому .venv с Windows-бинарниками,
+# data/ с весами и кэши, которые меняются на каждой правке, исключены.
+# Файл лежит в корне, потому что контекст — это корень репозитория.
+
+# Virtualenvs: host-specific, unexecutable in a Linux container
+.venv/
+.venv*/
+venv/
+**/__pycache__/
+**/*.py[cod]
+*.egg-info/
+
+# Version control and CI
+.git/
+.gitignore
+.gitattributes
+.github/
+
+# Pipeline data: DVC-tracked artefacts and the file the service must *mount*
+data/
+!data/.gitignore
+dvc_plots/
+.dvc/
+dvc.lock
+dvc.yaml
+.dvcignore
+
+# Diagnostics and local state: never part of a runtime image
+profiling/
+mlruns/
+mlartifacts/
+mlflow.db
+mlflow.db-*
+*.db
+
+# Tool caches and test output
+.pytest_cache/
+.ruff_cache/
+.ty_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Other homeworks: this branch only ships the current package and the tests
+hw1/
+hw2/
+hw3/
+hw4/
+hw5/
+hw6/
+hw7/
+hw8/
+tests/
+
+# Editor, OS and scratch files
+.idea/
+.vscode/
+*.md
+!hw8/README.md
+Thumbs.db
+.DS_Store
+*_tmp.py
+probe_*.py
+capture_*.py

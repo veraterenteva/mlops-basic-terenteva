@@ -1,4 +1,4 @@
-"""Regression metrics implemented without external libraries."""
+"""Метрики регрессии, посчитанные без внешних библиотек."""
 
 from collections.abc import Sequence
 
@@ -11,7 +11,7 @@ def _validate(actual: Sequence[float], predicted: Sequence[float]) -> None:
 
 
 def mse(actual: Sequence[float], predicted: Sequence[float]) -> float:
-    """Mean squared error."""
+    """Средний квадрат ошибки."""
     _validate(actual, predicted)
     return sum((a - p) ** 2 for a, p in zip(actual, predicted, strict=True)) / len(
         actual
@@ -19,21 +19,21 @@ def mse(actual: Sequence[float], predicted: Sequence[float]) -> float:
 
 
 def rmse(actual: Sequence[float], predicted: Sequence[float]) -> float:
-    """Root mean squared error."""
+    """Корень из среднего квадрата ошибки."""
     return mse(actual, predicted) ** 0.5
 
 
 def mae(actual: Sequence[float], predicted: Sequence[float]) -> float:
-    """Mean absolute error."""
+    """Средняя абсолютная ошибка."""
     _validate(actual, predicted)
     return sum(abs(a - p) for a, p in zip(actual, predicted, strict=True)) / len(actual)
 
 
 def r2(actual: Sequence[float], predicted: Sequence[float]) -> float:
-    """Coefficient of determination.
+    """Коэффициент детерминации.
 
-    Returns ``0.0`` when the targets have no variance, because the score is
-    undefined in that case.
+    Если у целевых значений нет разброса, долю объяснённой дисперсии посчитать
+    нельзя, поэтому возвращается ``0.0``.
     """
     _validate(actual, predicted)
     mean_actual = sum(actual) / len(actual)
@@ -47,7 +47,7 @@ def r2(actual: Sequence[float], predicted: Sequence[float]) -> float:
 def all_metrics(
     actual: Sequence[float], predicted: Sequence[float]
 ) -> dict[str, float]:
-    """Compute every supported metric at once."""
+    """Считает все метрики сразу."""
     return {
         "mse": mse(actual, predicted),
         "rmse": rmse(actual, predicted),

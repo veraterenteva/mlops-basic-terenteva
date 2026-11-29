@@ -1,0 +1,42 @@
+# ResourceQuota: потолок на сумму запросов и лимитов всех подов в одном
+# пространстве имён. Один под остаётся маленьким, а двадцать подов вместе
+# перестают помещаться в квоту, и планировщик отказывается их создавать.
+# Числа подобраны под stage: три копии сервиса занимают 300m процессора и
+# 384Mi памяти по запросам, то есть квота примерно втрое больше working set.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: stage-quota
+  labels:
+    app.kubernetes.io/part-of: mlops-basic
+spec:
+  hard:
+    # requests — сколько зарезервировано за подами, limits — сколько они в
+    # сумме могут занять. Ограничивать нужно и то, и другое: иначе один под
+    # без requests оставил бы соседей без гарантий.
+    requests.cpu: "1"
+    requests.memory: 1Gi
+    limits.cpu: "2"
+    limits.memory: 2Gi
+    pods: "10"
+---
+# LimitRange: значения по умолчанию для контейнеров, у которых requests и
+# limits не написаны. Без него под без лимитов прошёл бы квоту только по
+# счёту подов, и один такой под мог бы занять весь узел.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: stage-limits
+  labels:
+    app.kubernetes.io/part-of: mlops-basic
+spec:
+  limits:
+    - type: Container
+      # defaultRequest — то, что подставится в requests, если блока нет.
+      defaultRequest:
+        cpu: 200m
+        memory: 128Mi
+      # default — то же для limits.
+      default:
+        cpu: 500m
+        memory: 512Mi

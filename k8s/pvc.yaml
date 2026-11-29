@@ -1,0 +1,25 @@
+# PersistentVolumeClaim: заявка «дай мне столько-то места с таким-то доступом».
+# Заявка живёт дольше пода, поэтому файл, положенный в том, переживает удаление
+# пода и раскатку.
+#
+# storageClassName намеренно не указан: тогда действует класс по умолчанию.
+# Кластер kind уже содержит StorageClass `standard` (local-path), и когда
+# появляется PVC, контроллер класса сам создаёт под него PersistentVolume,
+# поэтому отдельный PV вручную описывать не нужно. Ручной PV для сравнения
+# лежит в pv-example.yaml, но в этом кластере он не применяется.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mlops-models
+  labels:
+    app: mlops-serve
+    app.kubernetes.io/part-of: mlops-basic
+spec:
+  # ReadWriteOnce — том монтируется на чтение и запись в один узел. Модель
+  # читают все копии сервиса, но узел у kind общий для нескольких подов, так
+  # что режима хватает: он про узлы, а не про поды.
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi

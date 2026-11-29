@@ -5,6 +5,7 @@ __pycache__/
 build/
 dist/
 wheels/
+*.log
 
 # Virtual environments
 .venv/
@@ -14,6 +15,10 @@ wheels/
 .pytest_cache/
 .ruff_cache/
 .ty_cache/
+# One-off scratch scripts and half-written files: rewritten on every run, so they
+# are not artefacts of anything.
+*.tmp
+.tmp_*
 
 # Coverage artefacts
 .coverage
@@ -24,6 +29,34 @@ htmlcov/
 # DVC: data artefacts are tracked by DVC, not by git
 /data/*
 !/data/.gitignore
+# DVC: generated plot HTML, rebuilt on demand by `dvc plots show`
+/dvc_plots/
+
+# Profiling: Chrome traces, CPU/memory tables and the debug runner's scratch
+# model are diagnostics, not artefacts of the model, so DVC must not track them
+/profiling/
+
+# MLflow: local tracking store, backend database and artefact root
+mlruns/
+mlflow.db
+mlflow.db-*
+mlartifacts/
+
+# Docker: captured build logs from the homework evidence run are scratch, not
+# artefacts. They are pasted into hw8/README.md, so they are not tracked either.
+/build_logs/
+*_build.log
+/layer_cache_build.log
+
+# Kubernetes: a kubeconfig is a credential bundle (cluster CA, client
+# certificate and private key). `kind get kubeconfig` and friends write it next
+# to the manifests, so it is ignored by name and by suffix rather than trusted
+# to stay out of the tree. The manifests under k8s/ ARE documentation and stay
+# tracked; only the credentials are ignored.
+/k8s/kubeconfig
+kubeconfig
+*.kubeconfig
+*.kubeconfig.yaml
 
 # OS / editor
 .idea/

@@ -1,4 +1,4 @@
-"""Pipeline parameters and project paths."""
+"""Параметры пайплайна и пути к файлам проекта."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,14 +8,18 @@ import yaml
 
 
 class Params(TypedDict):
-    """Parameters stored in ``params.yaml`` and tracked by DVC."""
+    """Параметры из ``params.yaml``, которые отслеживает DVC."""
 
     seed: int
     n_samples: int
     n_features: int
     noise: float
     test_size: float
-    ridge_alpha: float
+    hidden_sizes: list[int]
+    epochs: int
+    learning_rate: float
+    batch_size: int
+    weight_decay: float
     target_column: str
 
 
@@ -25,14 +29,18 @@ DEFAULT_PARAMS: Params = {
     "n_features": 3,
     "noise": 0.5,
     "test_size": 0.2,
-    "ridge_alpha": 1e-6,
+    "hidden_sizes": [16, 16],
+    "epochs": 300,
+    "learning_rate": 0.05,
+    "batch_size": 32,
+    "weight_decay": 1e-4,
     "target_column": "target",
 }
 
 
 @dataclass(frozen=True)
 class Paths:
-    """File layout of the pipeline relative to its working directory."""
+    """Раскладка файлов пайплайна относительно его рабочей папки."""
 
     root: Path
 
@@ -58,11 +66,36 @@ class Paths:
 
     @property
     def model(self) -> Path:
-        return self.data_dir / "model.json"
+        return self.data_dir / "model.pt"
+
+    @property
+    def onnx(self) -> Path:
+        """ONNX translation of ``model.pt``, written by the export stage."""
+        return self.data_dir / "model.onnx"
+
+    @property
+    def history(self) -> Path:
+        return self.data_dir / "history.json"
 
     @property
     def metrics(self) -> Path:
         return self.data_dir / "metrics.json"
+
+    @property
+    def history_csv(self) -> Path:
+        return self.data_dir / "history.csv"
+
+    @property
+    def predictions(self) -> Path:
+        return self.data_dir / "predictions.csv"
+
+    @property
+    def stats(self) -> Path:
+        return self.data_dir / "stats.json"
+
+    @property
+    def dataset(self) -> Path:
+        return self.data_dir / "dataset.json"
 
     @property
     def params(self) -> Path:
@@ -70,7 +103,7 @@ class Paths:
 
 
 def load_params(path: Path) -> Params:
-    """Read ``params.yaml`` and validate that every expected key is present."""
+    """Читает ``params.yaml`` и проверяет, что в нём есть все нужные ключи."""
     if not path.exists():
         raise FileNotFoundError(f"params file not found: {path}")
 
@@ -84,13 +117,21 @@ def load_params(path: Path) -> Params:
     if missing:
         raise ValueError(f"missing params: {', '.join(missing)}")
 
+    hidden_sizes = raw["hidden_sizes"]
+    if not isinstance(hidden_sizes, (list, tuple)):
+        raise ValueError("hidden_sizes must be a list of ints")
+
     params: Params = {
         "seed": int(raw["seed"]),
         "n_samples": int(raw["n_samples"]),
         "n_features": int(raw["n_features"]),
         "noise": float(raw["noise"]),
         "test_size": float(raw["test_size"]),
-        "ridge_alpha": float(raw["ridge_alpha"]),
+        "hidden_sizes": [int(size) for size in hidden_sizes],
+        "epochs": int(raw["epochs"]),
+        "learning_rate": float(raw["learning_rate"]),
+        "batch_size": int(raw["batch_size"]),
+        "weight_decay": float(raw["weight_decay"]),
         "target_column": str(raw["target_column"]),
     }
     return params

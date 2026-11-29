@@ -1,7 +1,7 @@
-"""Synthetic dataset generation.
+"""Генерация синтетических данных.
 
-The generator writes a deterministic CSV file: the same ``seed`` always
-produces the same rows, which makes DVC stages reproducible.
+Генератор пишет детерминированный CSV: один и тот же ``seed`` всегда даёт одни
+и те же строки, на этом и держится воспроизводимость стадий DVC.
 """
 
 import csv
@@ -10,8 +10,8 @@ from pathlib import Path
 
 from mlops.config import Params
 
-# The ground-truth coefficients are fixed so that a trained model can be
-# compared against a known answer in tests.
+# Истинные коэффициенты зафиксированы, чтобы обученную модель можно было
+# сравнить с известным ответом, а не только с агрегированной метрикой.
 TRUE_WEIGHTS = (2.5, -1.5, 0.75)
 
 
@@ -21,7 +21,7 @@ def build_row(
     noise: float,
     rng: random.Random,
 ) -> list[float]:
-    """Return a feature vector with the target appended."""
+    """Возвращает вектор признаков с дописанным целевым значением."""
     signal = sum(
         weight * value for weight, value in zip(weights, features, strict=True)
     )
@@ -30,7 +30,7 @@ def build_row(
 
 
 def generate_rows(params: Params) -> list[list[float]]:
-    """Generate ``n_samples`` rows of ``n_features`` features plus a target."""
+    """Создаёт ``n_samples`` строк из ``n_features`` признаков и цели."""
     n_features = params["n_features"]
     if n_features != len(TRUE_WEIGHTS):
         raise ValueError(f"n_features must be {len(TRUE_WEIGHTS)}")
@@ -48,7 +48,7 @@ def generate_rows(params: Params) -> list[list[float]]:
 
 
 def write_csv(path: Path, rows: list[list[float]], n_features: int) -> None:
-    """Write rows to a CSV file with a header."""
+    """Записывает строки в CSV вместе с заголовком."""
     if not rows:
         raise ValueError("rows must not be empty")
 
@@ -61,7 +61,7 @@ def write_csv(path: Path, rows: list[list[float]], n_features: int) -> None:
 
 
 def generate_dataset(params: Params, output: Path) -> Path:
-    """Generate the raw dataset and return its path."""
+    """Создаёт сырой набор данных и возвращает путь к нему."""
     rows = generate_rows(params)
     write_csv(output, rows, params["n_features"])
     return output

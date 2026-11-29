@@ -1,0 +1,25 @@
+# Service: постоянное имя и адрес внутри кластера, за которыми стоят
+# меняющиеся поды. Адреса подов меняются при каждой раскатке, имя — нет.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlops-serve
+  labels:
+    app: mlops-serve
+    app.kubernetes.io/part-of: mlops-basic
+spec:
+  # NodePort, а не LoadBalancer: в kind нет облачного балансировщика, и
+  # LoadBalancer остался бы в ожидании адреса навсегда.
+  type: NodePort
+  # Связь с подами держится только на этой метке — она же стоит в шаблоне
+  # пода. Разойдутся метки — у сервиса не будет ни одного адреса.
+  selector:
+    app: mlops-serve
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: http
+      # Порт на каждой машине кластера, через который сервис доступен снаружи.
+      # Задан явно, потому что kind-config.yaml публикует на Windows ровно 30080.
+      nodePort: 30080

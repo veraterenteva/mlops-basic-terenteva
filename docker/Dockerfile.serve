@@ -1,0 +1,68 @@
+# Образ сервиса инференса. Torch сюда не ставится вообще, поэтому импортировать
+# его внутри контейнера нечем. Второй образ, тренерский, лежит рядом в
+# Dockerfile.train: у обучения и инференса разные зависимости и разные жизни.
+
+ARG PYTHON_VERSION=3.12
+FROM python:${PYTHON_VERSION}-slim
+
+# База -slim, а не alpine: колёса numpy, onnxruntime и pydantic собраны под
+# glibc и на musl потребовали бы сборки из исходников. Версия прибита к
+# минорной, чтобы образ не менялся сам по себе.
+
+# ARG для того, что меняется от релиза к релизу: версия видна в
+# `docker image inspect`, а не только в сообщении коммита.
+ARG APP_VERSION=0.1.0
+
+# PYTHONDONTWRITEBYTECODE: контейнер одноразовый, .pyc в слое — лишние байты.
+# PYTHONUNBUFFERED: без него stdout в контейнере буферизуется блоками, и
+#   `docker logs` молчит до выхода процесса.
+# MLOPS_MODEL_PATH: граф приезжает монтированием, а не копированием.
+# MLOPS_APP_VERSION: версия из build-arg, но доступная в работающем поде.
+#   LABEL читается только `docker image inspect` на машине, где образ есть,
+#   поэтому раскатку иначе не проверить изнутри кластера.
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    MLOPS_MODEL_PATH=/models/model.onnx \
+    MLOPS_APP_VERSION=${APP_VERSION} \
+    PYTHONPATH=/app/src
+
+WORKDIR /app
+
+# Процесс работает не от root: скомпрометированный сервис не должен получать
+# права администратора внутри контейнера и на файлы хоста в bind mount. uid
+# 1000 взят потому, что это первый обычный пользователь в дистрибутиве и в
+# виртуальной машине Docker Desktop, поэтому файлы читаются без --user.
+ARG APP_UID=1000
+ARG APP_GID=1000
+RUN groupadd --gid "${APP_GID}" appuser \
+    && useradd --uid "${APP_UID}" --gid "${APP_GID}" --create-home --shell /bin/sh appuser
+
+# Зависимости копируются и ставятся раньше кода: requirements меняется редко,
+# исходники постоянно, и слой с pip install остаётся в кэше при правке
+# serve.py. --no-cache-dir потому, что скачанные колёса внутри образа не нужны:
+# они уже распакованы в site-packages.
+COPY docker/requirements-serve.txt /app/requirements-serve.txt
+RUN pip install --no-cache-dir --disable-pip-version-check -r /app/requirements-serve.txt
+
+# Только те два модуля, которые сервису нужны: обучающего кода в образе нет,
+# поэтому случайно импортировать его нельзя.
+COPY --chown=appuser:appuser src/mlops/serve.py src/mlops/__init__.py /app/src/mlops/
+
+# Веса не копируются в образ: иначе образ прибился бы к одной версии модели.
+# Граф монтируется только для чтения в /models, и один образ обслуживает любую
+# версию, которую продвинул реестр.
+RUN mkdir -p /models && chown appuser:appuser /models
+
+# Дальше всё, включая точку входа, работает от appuser.
+USER appuser
+
+EXPOSE 8000
+
+LABEL org.opencontainers.image.title="mlops-serve" \
+      org.opencontainers.image.version="${APP_VERSION}" \
+      org.opencontainers.image.description="ONNX inference service; no torch, no mlflow, no dvc" \
+      org.opencontainers.image.base.name="python:${PYTHON_VERSION}-slim"
+
+# CMD в exec-форме: сигнал остановки от docker stop доходит до uvicorn, и сервис
+# завершается штатно, а не убивается через десять секунд.
+CMD ["uvicorn", "mlops.serve:app", "--host", "0.0.0.0", "--port", "8000"]

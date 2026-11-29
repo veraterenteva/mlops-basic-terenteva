@@ -1,0 +1,22 @@
+# Кластер kind: Kubernetes, у которого каждый узел — Docker-контейнер на этой
+# машине. Один control plane и три worker-а: три worker-а нужны, чтобы три
+# реплики могли разъехаться по разным узлам, а не делили одну машину.
+# Версия образа узла закреплена: на cgroup v1 запускается только v1.32.2, и
+# кластер должен пересобираться в то же самое, а не в «самое новое».
+# extraPortMappings публикует NodePort 30080 из контейнера узла на Windows.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: mlops
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.32.2
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 30080
+        protocol: TCP
+  - role: worker
+    image: kindest/node:v1.32.2
+  - role: worker
+    image: kindest/node:v1.32.2
+  - role: worker
+    image: kindest/node:v1.32.2

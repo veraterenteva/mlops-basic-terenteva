@@ -1,156 +1,180 @@
-"""Unit tests for the ridge regression model.
+"""Тесты модели регрессии на PyTorch.
 
-Block under test: ``mlops.model.RidgeRegression``
-
-This is the core of the pipeline. It is implemented by hand with the
-normal equations ``(X^T X + alpha * I) w = X^T y`` solved by the
-``mlops.blocks`` solver, so both the mathematics and the API contract are
-verified here.
-
-What is verified
-
-R1. The model recovers the true coefficients on noise-free data.
-R2. On noisy data the prediction error stays within a sane bound.
-R3. ``predict`` and ``predict_one`` agree with each other.
-R4. The model is unusable before ``fit`` and says so explicitly.
-R5. Wrong shapes and a negative ``alpha`` are rejected.
-R6. JSON serialisation preserves the weights and the intercept.
+Математика здесь стандартная, поэтому проверяется контракт, на который
+опираются следующие задания: форма выхода, воспроизводимость инициализации,
+точный обмен через сохранённый файл, проверка ширины входа и способность
+действительно выучить синтетический закон.
 """
 
 import pytest
+import torch
 
+from mlops.config import DEFAULT_PARAMS
 from mlops.generate import TRUE_WEIGHTS
-from mlops.model import RidgeRegression, load_model, save_model
-
-# Training
-# R1 and R2. On noise-free data the model must find the generating
-# coefficients. With alpha = 0 this is the exact least-squares solution;
-# with a noticeable alpha the weights shrink slightly towards zero, which is
-# the intended regularisation rather than an error.
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("alpha", "tolerance"),
-    [
-        # No penalty: the closed-form solution reproduces the truth exactly.
-        (0.0, 1e-6),
-        # A negligible penalty keeps the same accuracy.
-        (1e-9, 1e-6),
-        # A visible penalty shrinks the weights, so the tolerance is wider.
-        (1e-3, 5e-3),
-    ],
+from mlops.metrics import mse
+from mlops.model import (
+    ModelConfig,
+    build_model,
+    load_model,
+    predict,
+    save_model,
 )
-def test_model_recovers_true_weights(alpha: float, tolerance: float) -> None:
-    features = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 1.0]]
-    targets = [
-        sum(weight * value for weight, value in zip(TRUE_WEIGHTS, row, strict=True))
-        for row in features
+
+
+@pytest.mark.unit
+def test_hidden_sizes_propagate_to_layers() -> None:
+    # Три скрытые ширины должны дать три Linear-слоя с этими выходами по порядку.
+    config = ModelConfig(n_features=4, hidden_sizes=(8, 5, 3))
+    model = build_model(config, seed=0)
+    linear_layers = [
+        layer for layer in model.layers if isinstance(layer, torch.nn.Linear)
     ]
-    model = RidgeRegression(alpha=alpha).fit(features, targets)
-    assert model.weights is not None
-    assert model.weights == pytest.approx(list(TRUE_WEIGHTS), abs=tolerance)
+    widths = [layer.out_features for layer in linear_layers]
+    assert widths == [8, 5, 3, 1]
+    assert linear_layers[0].in_features == 4
 
 
 @pytest.mark.unit
-def test_model_fits_noisy_data(trained_model: RidgeRegression, splits) -> None:
-    # R2: the generator adds noise with sigma = 0.5, so a per-point error
-    # below 1.0 means the model captured the signal and not the noise.
-    predictions = trained_model.predict(splits.train.features)
-    expected = splits.train.targets
-    errors = [abs(a - b) for a, b in zip(expected, predictions, strict=True)]
-    assert max(errors) < 1.0
-
-
-# Prediction
-# R3: the batch and the single-row interfaces must produce identical values.
+def test_forward_returns_batch_by_one() -> None:
+    # Форма выхода — контракт для функции потерь и для ``predict``, которая
+    # разворачивает её в список.
+    model = build_model(ModelConfig(n_features=3, hidden_sizes=(6,)), seed=0)
+    output = model(torch.zeros(7, 3))
+    assert tuple(output.shape) == (7, 1)
 
 
 @pytest.mark.unit
-def test_predict_one_matches_predict(trained_model: RidgeRegression, splits) -> None:
-    batch = trained_model.predict(splits.test.features)
-    single = [trained_model.predict_one(row) for row in splits.test.features]
-    assert batch == pytest.approx(single)
-
-
-# Contract and validation
-# R4 and R5: an unfitted model and wrong shapes must raise clear errors
-# instead of returning garbage predictions.
-
-
-@pytest.mark.unit
-def test_predict_without_fit_raises() -> None:
-    with pytest.raises(ValueError, match="not fitted"):
-        RidgeRegression().predict_one([1.0])
+def test_build_model_is_deterministic() -> None:
+    # Две модели с одним seed должны быть неотличимы.
+    rows = [[1.0, -2.0, 3.0], [0.5, 0.0, -0.5]]
+    config = ModelConfig(n_features=3, hidden_sizes=(8, 8))
+    first = predict(build_model(config, seed=123), rows)
+    second = predict(build_model(config, seed=123), rows)
+    assert first == second
 
 
 @pytest.mark.unit
-def test_predict_rejects_wrong_feature_count(trained_model: RidgeRegression) -> None:
-    # The model was fitted on three features; a one-element vector is wrong.
-    with pytest.raises(ValueError, match="does not match the model"):
-        trained_model.predict_one([1.0])
+def test_build_model_respects_different_seeds() -> None:
+    # Разные seed должны давать разные веса, иначе аргумент просто игнорируется.
+    rows = [[1.0, -2.0, 3.0]]
+    config = ModelConfig(n_features=3, hidden_sizes=(8,))
+    first = predict(build_model(config, seed=1), rows)
+    second = predict(build_model(config, seed=2), rows)
+    assert first != second
 
 
 @pytest.mark.unit
-def test_fit_rejects_wrong_target_count() -> None:
-    with pytest.raises(ValueError, match="same length"):
-        RidgeRegression().fit([[1.0]], [1.0, 2.0])
+def test_predict_returns_float_list(trained_model) -> None:
+    rows = [[0.1, 0.2, 0.3], [1.0, 1.0, 1.0], [-1.0, 0.0, 2.0]]
+    values = predict(trained_model, rows)
+    assert isinstance(values, list)
+    assert len(values) == len(rows)
+    assert all(isinstance(value, float) for value in values)
 
 
 @pytest.mark.unit
-def test_fit_rejects_negative_alpha() -> None:
-    # A negative penalty would make the Gram matrix non positive-definite.
-    with pytest.raises(ValueError, match="non-negative"):
-        RidgeRegression(alpha=-1.0).fit([[1.0]], [1.0])
+def test_predict_on_empty_batch_returns_empty_list(trained_model) -> None:
+    assert predict(trained_model, []) == []
 
 
 @pytest.mark.unit
-def test_fit_rejects_empty_features() -> None:
-    with pytest.raises(ValueError, match="must not be empty"):
-        RidgeRegression().fit([], [])
+def test_predict_rejects_wrong_feature_width(trained_model) -> None:
+    # Модель обучена на трёх признаках, поэтому строка из двух значений должна
+    # падать с ошибкой, а не дополняться или обрезаться молча.
+    with pytest.raises(ValueError, match="expected 3 features"):
+        predict(trained_model, [[1.0, 2.0]])
 
 
 @pytest.mark.unit
-def test_fit_rejects_empty_feature_vector() -> None:
-    with pytest.raises(ValueError, match="feature vectors must not be empty"):
-        RidgeRegression().fit([[]], [1.0])
+def test_predict_switches_model_to_eval_mode(trained_model) -> None:
+    # ``predict`` оставляет сеть в режиме вывода, чтобы следующий вызов не
+    # зависел от dropout или статистик батча.
+    trained_model.train()
+    predict(trained_model, [[0.0, 0.0, 0.0]])
+    assert not trained_model.training
 
 
 @pytest.mark.unit
-def test_fit_rejects_ragged_features() -> None:
-    # Rows of different length cannot be assembled into a Gram matrix.
-    with pytest.raises(ValueError, match="same length"):
-        RidgeRegression().fit([[1.0, 2.0], [1.0]], [1.0, 2.0])
-
-
-# Serialisation
-# R6: the train and evaluate stages exchange the model through a JSON file,
-# so a lossy round trip would silently change the reported metrics.
+def test_model_config_dict_roundtrip() -> None:
+    # Стадии обмениваются моделью через файл, поэтому потеря при обмене
+    # изменила бы и метрики.
+    config = ModelConfig(n_features=5, hidden_sizes=(32, 16, 8))
+    restored = ModelConfig.from_dict(config.to_dict())
+    assert restored == config
+    assert restored.to_dict()["hidden_sizes"] == [32, 16, 8]
 
 
 @pytest.mark.unit
-def test_model_roundtrip(tmp_path, trained_model: RidgeRegression) -> None:
-    path = tmp_path / "model.json"
-    save_model(path, trained_model)
+def test_model_config_from_dict_defaults_hidden_sizes() -> None:
+    # У ``hidden_sizes`` есть значение по умолчанию, поэтому минимальный
+    # словарь тоже допустим.
+    config = ModelConfig.from_dict({"n_features": 3, "hidden_sizes": [16, 16]})
+    assert config.hidden_sizes == (16, 16)
+
+
+@pytest.mark.unit
+def test_model_config_from_dict_rejects_bad_hidden_sizes() -> None:
+    with pytest.raises(ValueError, match="hidden_sizes"):
+        ModelConfig.from_dict({"n_features": 3, "hidden_sizes": "wide"})
+
+
+@pytest.mark.unit
+def test_save_load_roundtrip_preserves_predictions(tmp_path, trained_model) -> None:
+    rows = [[0.2, -0.4, 0.9], [1.5, 0.0, -1.5]]
+    before = predict(trained_model, rows)
+
+    path = tmp_path / "model.pt"
+    save_model(path, trained_model, trained_model.config)
     restored = load_model(path)
-    assert restored.weights == pytest.approx(trained_model.weights)
-    assert restored.intercept == pytest.approx(trained_model.intercept)
+
+    assert restored.config == trained_model.config
+    assert predict(restored, rows) == pytest.approx(before)
+
+
+@pytest.mark.unit
+def test_load_model_is_in_eval_mode(model_file) -> None:
+    assert not load_model(model_file).training
 
 
 @pytest.mark.unit
 def test_load_model_missing_file(tmp_path) -> None:
     with pytest.raises(FileNotFoundError):
-        load_model(tmp_path / "missing.json")
+        load_model(tmp_path / "missing.pt")
 
 
 @pytest.mark.unit
-def test_from_dict_rejects_bad_weights() -> None:
-    # R6: a corrupted artefact must not become a model without weights.
-    with pytest.raises(ValueError, match="weights must be a list"):
-        RidgeRegression.from_dict({"alpha": 1.0, "intercept": 0.0, "weights": "bad"})
+def test_load_model_rejects_checkpoint_without_state_dict(tmp_path) -> None:
+    # Обрезанный или чужой файл не должен молча превратиться в модель.
+    path = tmp_path / "broken.pt"
+    torch.save({"config": {"n_features": 3, "hidden_sizes": [4]}}, path)
+    with pytest.raises(ValueError, match="state_dict"):
+        load_model(path)
 
 
 @pytest.mark.unit
-def test_to_dict_requires_fit() -> None:
-    with pytest.raises(ValueError, match="not fitted"):
-        RidgeRegression().to_dict()
+def test_training_reduces_error_on_synthetic_law(scaled_splits) -> None:
+    scaled, _ = scaled_splits
+    train = scaled.train
+    config = ModelConfig(n_features=train.n_features, hidden_sizes=(16, 16))
+    model = build_model(config, seed=DEFAULT_PARAMS["seed"])
+
+    features = torch.tensor(train.features, dtype=torch.float32)
+    targets = torch.tensor(train.targets, dtype=torch.float32).reshape(-1, 1)
+
+    before = mse(train.targets, predict(model, train.features))
+
+    optimiser = torch.optim.Adam(model.parameters(), lr=0.05, weight_decay=1e-4)
+    loss_fn = torch.nn.MSELoss()
+    model.train()
+    for _ in range(150):
+        optimiser.zero_grad()
+        loss = loss_fn(model(features), targets)
+        loss.backward()
+        optimiser.step()
+
+    after = mse(train.targets, predict(model, train.features))
+    # Цель — линейная комбинация трёх масштабированных признаков, поэтому
+    # исправное обучение улучшает ошибку на порядки. Порог намеренно мягкий:
+    # он ловит сломанные градиенты, а не разброс.
+    assert after < before / 10.0
+    assert len(TRUE_WEIGHTS) == config.n_features

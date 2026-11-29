@@ -17,6 +17,7 @@ stages:
     cmd: uv run python -m mlops.cli prepare
     deps:
       - src/mlops/data.py
+      - src/mlops/provenance.py
       - src/mlops/config.py
       - data/raw.csv
     params:
@@ -27,20 +28,28 @@ stages:
       - data/train.csv
       - data/test.csv
       - data/scaler.json
+      - data/stats.json
+      - data/dataset.json
 
   train:
     cmd: uv run python -m mlops.cli train
     deps:
-      - src/mlops/train.py
       - src/mlops/model.py
-      - src/mlops/blocks.py
+      - src/mlops/train.py
       - src/mlops/data.py
       - data/train.csv
     params:
       - params.yaml:
-          - ridge_alpha
+          - hidden_sizes
+          - epochs
+          - learning_rate
+          - batch_size
+          - weight_decay
+          - seed
     outs:
-      - data/model.json
+      - data/model.pt
+      - data/history.json
+      - data/history.csv
 
   evaluate:
     cmd: uv run python -m mlops.cli evaluate
@@ -49,7 +58,50 @@ stages:
       - src/mlops/metrics.py
       - src/mlops/model.py
       - data/test.csv
-      - data/model.json
+      - data/model.pt
+    outs:
+      - data/predictions.csv
+    # A *cached* metric is what `dvc exp show` can read back for an
+    # experiment revision. With `cache: false` the file stays in the working
+    # tree only, so every queued experiment reports `!` instead of its score.
     metrics:
-      - data/metrics.json:
-          cache: false
+      - data/metrics.json
+
+  # Стадия экспортирует ONNX из data/model.pt: это тот же файл весов в другом
+  # контейнере, и пересобирается он за миллисекунды без сети.
+  # Алиас (@champion) намеренно не зависимость: он живёт в MLflow и может быть
+  # переставлен без коммита, поэтому стадия на нём никогда не сказала бы
+  # «актуально». Публикация версии из реестра — отдельный шаг релиза.
+  export:
+    cmd: >
+      uv run python -m mlops.cli export
+      --from-file data/model.pt --output data/model.onnx
+    deps:
+      - src/mlops/export.py
+      - src/mlops/model.py
+      - src/mlops/cli.py
+      - data/model.pt
+      - data/test.csv
+    outs:
+      - data/model.onnx
+
+plots:
+  - Learning curve:
+      template: linear
+      x: epoch
+      y:
+        data/history.csv:
+          - train_loss
+          - val_loss
+      title: Learning curve
+      x_label: epoch
+      y_label: loss
+
+  - Predictions vs actual:
+      template: linear
+      x: actual
+      y:
+        data/predictions.csv: predicted
+      title: Predictions vs actual
+      x_label: actual
+      y_label: predicted

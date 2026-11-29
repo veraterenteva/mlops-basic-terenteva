@@ -1,0 +1,27 @@
+# Пример, как выглядит ручной PersistentVolume; в этом кластере не применяется,
+# потому что StorageClass `standard` создаёт PV сам под каждую заявку.
+#
+# PV — конкретный кусок диска в кластере, который администратор описал заранее.
+# Так делают, когда диск уже есть: сетевой том, отдельная машина, внешнее
+# хранилище. Здесь показан hostPath, то есть каталог на узле. В kind он
+# указывает внутрь контейнера-узла, поэтому файл пришлось бы класть на каждый
+# узел отдельно, и при пересоздании кластера он бы исчез. Это и есть причина,
+# по которой в проекте используется заявка, а не ручной том.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: mlops-models-manual
+  labels:
+    app.kubernetes.io/part-of: mlops-basic
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadWriteOnce
+  # Retain — после удаления заявки том остаётся и переходит в Released: данные
+  # не стираются, но и не выдаются никому другому, пока администратор не
+  # разберётся с ними вручную.
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /var/local/mlops-models
+    type: DirectoryOrCreate

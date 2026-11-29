@@ -5,12 +5,12 @@ stages:
     deps:
     - path: src/mlops/config.py
       hash: md5
-      md5: 5675cbc61246cac7f8b0c4a07a26ec0f
-      size: 2393
+      md5: 90b7ebfa786e8f75240cc4d186fa793f
+      size: 3766
     - path: src/mlops/generate.py
       hash: md5
-      md5: f407db94199aaef97f48b89e82fb61fc
-      size: 2285
+      md5: fbc9fbae42932e84e1fecc14de3826ba
+      size: 2749
     params:
       params.yaml:
         n_features: 3
@@ -31,21 +31,33 @@ stages:
       size: 15467
     - path: src/mlops/config.py
       hash: md5
-      md5: 5675cbc61246cac7f8b0c4a07a26ec0f
-      size: 2393
+      md5: 90b7ebfa786e8f75240cc4d186fa793f
+      size: 3766
     - path: src/mlops/data.py
       hash: md5
-      md5: cdcfd6b5c8e978bff6aeb306eef389a0
-      size: 7781
+      md5: 20d85e4ab5f7c24f1d14b548b29f6762
+      size: 13972
+    - path: src/mlops/provenance.py
+      hash: md5
+      md5: ca2642a7948d6022eb57c22cf3e1edb4
+      size: 3887
     params:
       params.yaml:
         seed: 42
         test_size: 0.2
     outs:
+    - path: data/dataset.json
+      hash: md5
+      md5: 9e6cef01f654cb31cb08a1b49038998f
+      size: 105
     - path: data/scaler.json
       hash: md5
       md5: 314b282af7bd835c48505cbb39789fdc
       size: 193
+    - path: data/stats.json
+      hash: md5
+      md5: 92f57134be3d6b4c61d64526fef46c51
+      size: 701
     - path: data/test.csv
       hash: md5
       md5: 5b385737b2e11f74a0aed16ef3b3fced
@@ -61,55 +73,98 @@ stages:
       hash: md5
       md5: e268033ee1d71c09f06a1710b61422b9
       size: 12559
-    - path: src/mlops/blocks.py
-      hash: md5
-      md5: 65af9589552da9f320252c74e651edb0
-      size: 2713
     - path: src/mlops/data.py
       hash: md5
-      md5: cdcfd6b5c8e978bff6aeb306eef389a0
-      size: 7781
+      md5: 20d85e4ab5f7c24f1d14b548b29f6762
+      size: 13972
     - path: src/mlops/model.py
       hash: md5
-      md5: ee44e8097473066013f1cd90efe9dc3f
-      size: 4038
+      md5: 9e4160a751440ee67407047206a6971f
+      size: 6059
     - path: src/mlops/train.py
       hash: md5
-      md5: 978f2821cedd17ead2736d348a54385d
-      size: 517
+      md5: 4f157d80753d4dd766e26aecdae3db49
+      size: 7096
     params:
       params.yaml:
-        ridge_alpha: 1e-06
+        batch_size: 32
+        epochs: 300
+        hidden_sizes:
+        - 16
+        - 16
+        learning_rate: 0.05
+        seed: 42
+        weight_decay: 0.0001
     outs:
-    - path: data/model.json
+    - path: data/history.csv
       hash: md5
-      md5: ef7cc71198df287063867b37d1253bbe
-      size: 154
+      md5: 13857e563892063c58aa08b156be866b
+      size: 18690
+    - path: data/history.json
+      hash: md5
+      md5: ea12c9f4fa49c615012241d8eadf9850
+      size: 44630
+    - path: data/model.pt
+      hash: md5
+      md5: 979729a7fc9bb0e68f5b5aa28e2626c7
+      size: 4221
   evaluate:
     cmd: uv run python -m mlops.cli evaluate
     deps:
-    - path: data/model.json
+    - path: data/model.pt
       hash: md5
-      md5: ef7cc71198df287063867b37d1253bbe
-      size: 154
+      md5: 979729a7fc9bb0e68f5b5aa28e2626c7
+      size: 4221
     - path: data/test.csv
       hash: md5
       md5: 5b385737b2e11f74a0aed16ef3b3fced
       size: 3158
     - path: src/mlops/evaluate.py
       hash: md5
-      md5: 60a3cbda4ab840c493519b83c520185e
-      size: 738
+      md5: c8abec97c3247e27300fbdc2256d8304
+      size: 2580
     - path: src/mlops/metrics.py
       hash: md5
-      md5: 4962bdf3078711d63c8c215f7cfaf2de
-      size: 1872
+      md5: 19d4cb84bc0099bbcf395442b6b123c2
+      size: 2141
     - path: src/mlops/model.py
       hash: md5
-      md5: ee44e8097473066013f1cd90efe9dc3f
-      size: 4038
+      md5: 9e4160a751440ee67407047206a6971f
+      size: 6059
     outs:
     - path: data/metrics.json
       hash: md5
-      md5: 172d06c45a0dff6bcdd3c27d488612f6
-      size: 120
+      md5: 3d1198db3daeb6c53a7919aa2275c60b
+      size: 124
+    - path: data/predictions.csv
+      hash: md5
+      md5: 6e7b404fe34ac556e310eeed42491767
+      size: 2358
+  export:
+    cmd: "uv run python -m mlops.cli export --from-file data/model.pt --output data/model.onnx\n"
+    deps:
+    - path: data/model.pt
+      hash: md5
+      md5: 979729a7fc9bb0e68f5b5aa28e2626c7
+      size: 4221
+    - path: data/test.csv
+      hash: md5
+      md5: 5b385737b2e11f74a0aed16ef3b3fced
+      size: 3158
+    - path: src/mlops/cli.py
+      hash: md5
+      md5: f431d1c4230e3af3131decfbd371db25
+      size: 39364
+    - path: src/mlops/export.py
+      hash: md5
+      md5: 8cf863866854d2581b2fd0790aea4bbf
+      size: 15860
+    - path: src/mlops/model.py
+      hash: md5
+      md5: 9e4160a751440ee67407047206a6971f
+      size: 6059
+    outs:
+    - path: data/model.onnx
+      hash: md5
+      md5: 4616e91916cf5260cf57876cce41c838
+      size: 2348
