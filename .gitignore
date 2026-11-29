@@ -15,6 +15,10 @@ wheels/
 .pytest_cache/
 .ruff_cache/
 .ty_cache/
+# One-off scratch scripts and half-written files: rewritten on every run, so they
+# are not artefacts of anything.
+*.tmp
+.tmp_*
 
 # Coverage artefacts
 .coverage
@@ -43,6 +47,16 @@ mlartifacts/
 /build_logs/
 *_build.log
 /layer_cache_build.log
+
+# Kubernetes: a kubeconfig is a credential bundle (cluster CA, client
+# certificate and private key). `kind get kubeconfig` and friends write it next
+# to the manifests, so it is ignored by name and by suffix rather than trusted
+# to stay out of the tree. The manifests under k8s/ ARE documentation and stay
+# tracked; only the credentials are ignored.
+/k8s/kubeconfig
+kubeconfig
+*.kubeconfig
+*.kubeconfig.yaml
 
 # OS / editor
 .idea/
