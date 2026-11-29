@@ -47,6 +47,7 @@ markers = [
     "unit: fast tests of a single function or class",
     "integration: several pipeline stages working together",
     "e2e: full pipeline run through the command line interface",
+    "slow: tests that take noticeable time, skipped in the fast CI job",
 ]
 
 [tool.coverage.run]

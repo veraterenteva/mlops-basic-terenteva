@@ -39,6 +39,7 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
 
 
+@pytest.mark.slow
 @pytest.mark.integration
 def test_main_writes_every_artefact_offline(
     pipeline_root: Path, offline: None, capsys: pytest.CaptureFixture[str]
@@ -62,6 +63,7 @@ def test_main_writes_every_artefact_offline(
     assert "mlflow      : skipped" in out
 
 
+@pytest.mark.slow
 @pytest.mark.integration
 def test_main_respects_the_output_dir(
     pipeline_root: Path, offline: None, tmp_path: Path
@@ -85,6 +87,7 @@ def test_main_respects_the_output_dir(
     assert not (pipeline_root / "data" / "model.onnx").exists()
 
 
+@pytest.mark.slow
 @pytest.mark.integration
 def test_run_pipeline_reports_a_passing_parity_check(
     pipeline_root: Path, offline: None
@@ -105,6 +108,7 @@ def test_run_pipeline_reports_a_passing_parity_check(
     assert report["tracking"] is None
 
 
+@pytest.mark.slow
 @pytest.mark.integration
 def test_epochs_override_never_rewrites_params_yaml(
     pipeline_root: Path, offline: None
@@ -131,6 +135,7 @@ def test_missing_params_file_fails_with_a_sentence(tmp_path: Path) -> None:
         container_train.run_pipeline(root=tmp_path, epochs=1, track=False)
 
 
+@pytest.mark.slow
 @pytest.mark.unit
 def test_print_summary_mentions_every_stage(
     pipeline_root: Path, offline: None, capsys: pytest.CaptureFixture[str]
@@ -170,6 +175,7 @@ def tracked_store(
     return uri
 
 
+@pytest.mark.slow
 @pytest.mark.integration
 def test_main_logs_registers_and_promotes_when_a_store_is_configured(
     pipeline_root: Path,
@@ -211,6 +217,7 @@ def test_main_logs_registers_and_promotes_when_a_store_is_configured(
     assert run.data.params["epochs"] == "3"
 
 
+@pytest.mark.slow
 @pytest.mark.integration
 def test_main_stays_offline_when_the_store_variable_is_absent(
     pipeline_root: Path, offline: None, capsys: pytest.CaptureFixture[str]

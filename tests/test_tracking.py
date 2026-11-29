@@ -106,6 +106,7 @@ def test_run_context_url_contains_run_id() -> None:
     assert context.url == "http://h:1/#/experiments/7/runs/abc123"
 
 
+@pytest.mark.slow
 @pytest.mark.unit
 def test_log_git_metadata_writes_branch_and_commit(tmp_path: Path) -> None:
     # Хранилище лежит вне репозитория намеренно: файл базы внутри рабочего
@@ -129,6 +130,7 @@ def test_log_git_metadata_writes_branch_and_commit(tmp_path: Path) -> None:
     assert tags["git.dirty"] == "false"
 
 
+@pytest.mark.slow
 @pytest.mark.unit
 def test_log_data_metadata_parses_dvc_lock(tmp_path: Path) -> None:
     lock = tmp_path / "dvc.lock"
@@ -163,6 +165,7 @@ def test_log_data_metadata_parses_dvc_lock(tmp_path: Path) -> None:
     assert tags["data.test.md5"] == "ccc"
 
 
+@pytest.mark.slow
 @pytest.mark.unit
 def test_log_params_history_and_artifacts(tmp_path: Path) -> None:
     # ``hidden_sizes`` склеивается в строку, у ряда по эпохам одна точка на
@@ -199,6 +202,7 @@ def test_log_params_history_and_artifacts(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.slow
 @pytest.mark.unit
 def test_ensure_tracking_server_reports_unreachable_store() -> None:
     with pytest.raises(RuntimeError, match="unreachable"):
@@ -242,6 +246,7 @@ def test_model_summary_reports_architecture_and_versions(tmp_path: Path) -> None
     assert "python:" in summary
 
 
+@pytest.mark.slow
 @pytest.mark.integration
 def test_run_experiment_logs_a_complete_run(
     pipeline_root: Path, params: Params, monkeypatch
@@ -287,6 +292,7 @@ def test_run_experiment_logs_a_complete_run(
     assert result["metrics"]["r2"] == run.data.metrics["test_r2"]
 
 
+@pytest.mark.slow
 @pytest.mark.unit
 def test_run_experiment_marks_run_failed_on_error(
     pipeline_root: Path, monkeypatch
@@ -309,6 +315,7 @@ def test_run_experiment_marks_run_failed_on_error(
     assert [run.info.status for run in runs_of(uri, "failures")] == ["FAILED"]
 
 
+@pytest.mark.slow
 @pytest.mark.unit
 def test_track_cli_fails_fast_when_server_is_down(pipeline_root: Path) -> None:
     # ``--root`` принадлежит основному разборщику и должен идти первым.
@@ -324,6 +331,7 @@ def test_track_cli_fails_fast_when_server_is_down(pipeline_root: Path) -> None:
         )
 
 
+@pytest.mark.slow
 @pytest.mark.integration
 def test_track_cli_runs_pipeline_and_reports_run_url(
     pipeline_root: Path, monkeypatch, capsys

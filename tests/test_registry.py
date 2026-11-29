@@ -188,6 +188,7 @@ def two_versions(
 # нужно человеку через полгода.
 
 
+@pytest.mark.slow
 @pytest.mark.integration
 def test_registering_a_run_creates_version_one_with_a_rich_description(
     tracking_uri: str,
@@ -466,6 +467,7 @@ def test_predict_with_loaded_rejects_a_wrong_width(
 # проверяются через ``main``, а не только через вызываемые функции.
 
 
+@pytest.mark.slow
 @pytest.mark.integration
 def test_cli_register_promote_and_predict_roundtrip(
     tracking_uri: str,
@@ -559,6 +561,7 @@ def test_cli_register_promote_and_predict_roundtrip(
     assert by_version.split("prediction:")[1] == predicted.split("prediction:")[1]
 
 
+@pytest.mark.slow
 @pytest.mark.unit
 def test_cli_predict_reports_a_missing_alias(
     tracking_uri: str,

@@ -257,6 +257,7 @@ def test_load_fingerprint_rejects_non_object(tmp_path: Path) -> None:
 # Теги трекера: запуск записывает обе половины провенанса, хеш и форму.
 
 
+@pytest.mark.slow
 @pytest.mark.unit
 def test_log_data_metadata_records_fingerprint_tags(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
@@ -279,6 +280,7 @@ def test_log_data_metadata_records_fingerprint_tags(tmp_path: Path) -> None:
     assert tags["dataset.raw.n_features"] == "3"
 
 
+@pytest.mark.slow
 @pytest.mark.unit
 def test_log_data_metadata_skips_corrupt_fingerprint(tmp_path: Path) -> None:
     # Битый файл метаданных не должен превращать готовый запуск в падение:
