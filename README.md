@@ -2,149 +2,218 @@
 
 ### Студентка — Терентьева Вера Васильевна
 
-Домашние задания по дисциплине **MLOps**.
+Репозиторий домашних работ по дисциплине MLOps: от настройки окружения до
+сервиса в кластере Kubernetes. Ветки работ связаны в цепочку.
 
-## Домашние задания
+## Как устроен репозиторий
 
-| № | Задание | Описание | Документация | Готово |
+Работы идут цепочкой: `hw5-mlflow` ответвлена от `main`, `hw6-profiling` от
+`hw5-mlflow`, следующая от неё, и так до `hw11-kubernetes-config`. Ветка
+наследует всё сделанное раньше, поэтому работа начинается с уже собранного
+проекта и добавляет один слой: данные в DVC, трекинг запусков, реестр,
+образ, кластер, настройки развёртывания.
+
+`main` содержит начало проекта: код пайплайна в первом варианте и отчёты
+ДЗ1–ДЗ4, а полного набора файлов на нём нет.
+
+| Ветка | Что добавляет | Отчёты в ветке | Коммитов сверх предыдущей |
+| --- | --- | --- | --- |
+| `main` | Каркас: uv-окружение, линтеры, тесты, ветвление по Gitflow, данные и стадии DVC | `hw1`, `hw2`, `hw3`, `hw4` | 0, начало цепочки |
+| `hw5-mlflow` | Трекинг: параметры, метрики по эпохам, теги о версии кода и данных | `hw1`–`hw5` | 1 |
+| `hw6-profiling` | Очередь экспериментов DVC и профилирование: время, память, нормы градиентов | `hw1`–`hw6` | 1 |
+| `hw7-registry-onnx` | Реестр моделей с версиями и алиасами, экспорт в ONNX и проверка паритета | `hw1`–`hw7` | 1 |
+| `hw8-docker` | Два образа: тренерский с torch и сервисный без него, модель подключается томом | `hw1`–`hw8` | 1 |
+| `hw10-kubernetes` | Кластер kind, под, Deployment, Service, раскатка и откат без простоя | `hw1`–`hw8`, `hw10` | 2 |
+| `hw11-kubernetes-config` | ConfigMap, Secret, PVC, лимиты и квота; у сервиса появляется ключ доступа | `hw1`–`hw8`, `hw10`, `hw11` | 5 |
+
+Всего сверх `main` одиннадцать коммитов. Отдельной ветки для девятой работы
+нет: она посвящена docker compose, её содержание вошло в ДЗ8 и ДЗ11, поэтому
+отчёта нет. Ветки `develop` и `hotfix/0.2.1` сделаны на ДЗ2 как пример Gitflow.
+
+## О чём проект
+
+Модель предсказывает одно число по трём входным признакам. Это регрессия:
+ответом служит величина, которую сравнивают с настоящей и считают ошибку,
+поэтому метрики это mse, rmse, mae и r2, а accuracy требует готовых классов,
+которых в такой задаче нет.
+
+Данные синтетические, и целевое значение считается по известной формуле
+`y = 2.5·f0 − 1.5·f1 + 0.75·f2 + шум`. Когда закон известен, проверяется не
+только правдоподобность ответа, но и то, что модель выучила заложенное
+правило. На реальных данных правильного правила никто не знает, и по одной
+метрике непонятно, ошиблась модель или в таблице мало сигнала.
+
+Проект собран слоями, и каждый слой появился потому, что предыдущего не
+хватало. Git хранит код, а таблицы лежат отдельно: они меняются и весят
+больше кода. DVC хранит данные по хешам и описывает пайплайн пятью
+стадиями: `generate`, `prepare`, `train`, `evaluate` и `export`. MLflow
+хранит запуски, реестр над ним даёт модели имя и номер версии, ONNX
+позволяет сервису работать без PyTorch, поэтому образ в шесть раз меньше.
+Docker даёт одинаковое окружение, Kubernetes держит копии, а ConfigMap,
+Secret и PVC отделяют настройки, секреты и данные от образа.
+
+Одиннадцатая работа замыкает цепочку: там модель переезжает из ConfigMap в
+том, а настройки и секрет отделяются от образа.
+
+## Домашние работы
+
+| № | Тема | Что даёт проекту | Отчёт | Ветка |
 | --- | --- | --- | --- | --- |
-| 1 | Python Project Setup | Инициализация проекта с `uv`, Ruff и ty, тесты на pytest | [`hw1/README.md`](hw1/README.md) | ☑ |
-| 2 | Git Branching | Ветки и Pull Request по Gitflow | [`hw2/README.md`](hw2/README.md) | ☑ |
-| 3 | DVC | Установка DVC, remote, пайплайн и данные | [`hw3/README.md`](hw3/README.md) | ☑ |
-| 4 | Testing | Тесты пайплайна от юнит до e2e, покрытие в pytest | [`hw4/README.md`](hw4/README.md) | ☑ |
+| 1 | Настройка проекта | Отдельный uv-проект в каталоге `hw1/` с линтером и тестами | [`hw1/README.md`](hw1/README.md) | `main` |
+| 2 | Ветвление в Git | Ветки и Pull Request по Gitflow, поэтому правки идут в главную ветку через ревью | [`hw2/README.md`](hw2/README.md) | `main` |
+| 3 | DVC | Данные и артефакты по хешам, пайплайн стадиями с явными входами и выходами | [`hw3/README.md`](hw3/README.md) | `main` |
+| 4 | Тестирование | Три уровня тестов от одной функции до полного прогона, порог покрытия | [`hw4/README.md`](hw4/README.md) | `main` |
+| 5 | Трекинг экспериментов | Каждый запуск записан в MLflow, настройки сравниваются таблицей | [`hw5/README.md`](hw5/README.md) | `hw5-mlflow` |
+| 6 | Эксперименты и профилирование | Очередь прогонов в DVC и профилировщик: куда уходят время и память | [`hw6/README.md`](hw6/README.md) | `hw6-profiling` |
+| 7 | Реестр и ONNX | У модели появляются версия и алиас, файл ONNX позволяет сервису работать без фреймворка обучения | [`hw7/README.md`](hw7/README.md) | `hw7-registry-onnx` |
+| 8 | Docker | Два образа разного состава, кэш слоёв и подключение модели томом | [`hw8/README.md`](hw8/README.md) | `hw8-docker` |
+| 9 | Docker Compose | Содержание вошло в ДЗ8 и ДЗ11 | отчёта нет | ветки нет |
+| 10 | Kubernetes | Deployment держит число копий, Service даёт постоянное имя, раскатка и откат идут без простоя | [`hw10/README.md`](hw10/README.md) | `hw10-kubernetes` |
+| 11 | Настройки, секреты и хранилище | ConfigMap, Secret и PVC отделяют настройки, ключ и модель от образа, квота ограничивает namespace | [`hw11/README.md`](hw11/README.md) | `hw11-kubernetes-config` |
+
+ДЗ1–ДЗ4 лежат в `main`, причём ДЗ1 это отдельный uv-проект в каталоге `hw1/`
+со своим `pyproject.toml`. Ссылки на отчёты ДЗ5–ДЗ11 открываются на ветках,
+где эти каталоги есть, потому что в `main` их нет.
 
 ## Структура репозитория
 
+Ниже полное состояние последней ветки, `hw11-kubernetes-config`.
+
 ```text
 .
-├── README.md
-├── pyproject.toml              # корневой uv-проект (ДЗ3, ДЗ4)
-├── uv.lock
-├── .python-version
-├── params.yaml                 # параметры пайплайна (DVC)
-├── dvc.yaml                    # описание стадий
-├── dvc.lock
-├── .dvc/                       # кэш и конфигурация DVC
-├── src/
-│   └── mlops/                  # пайплайн: blocks, config, data, model, metrics,
-│                               #           generate, train, evaluate, cli
-├── tests/                      # тесты ДЗ4 (unit, integration, e2e)
-│   ├── conftest.py
-│   ├── test_blocks.py
-│   ├── test_metrics.py
-│   ├── test_data.py
-│   ├── test_model.py
-│   ├── test_config.py
-│   ├── test_generate.py
-│   ├── test_stages.py
-│   └── test_e2e.py
-├── data/                       # артефакты пайплайна (под DVC)
-├── hw1/                        # ДЗ1 — отдельный uv-проект
-│   ├── pyproject.toml
-│   ├── uv.lock
-│   ├── src/mlops_hw1/
-│   └── tests/test_stats.py
-├── hw2/README.md               # ДЗ2 — описание веток и PR
-├── hw3/README.md               # ДЗ3 — DVC
-└── hw4/README.md               # ДЗ4 — тесты
+├── README.md                   # эта страница, карта репозитория
+├── pyproject.toml, uv.lock     # корневой uv-проект и зафиксированные версии
+├── .python-version             # версия Python для uv
+├── params.yaml                 # параметры пайплайна, общие для DVC и MLflow
+├── dvc.yaml, dvc.lock          # пять стадий, их входы-выходы и хеши прогона
+├── .gitignore, .dockerignore   # что не попадает в git и в контекст сборки
+├── .dvcignore, .dvc/           # что DVC не отслеживает и его служебные файлы
+├── src/mlops/                  # код проекта по ролям
+│   ├── config.py, generate.py, data.py, metrics.py, provenance.py  # параметры, данные, метрики, версия данных
+│   ├── model.py, train.py, evaluate.py   # пайплайн: сеть, обучение, оценка
+│   ├── tracking.py, experiment.py, registry.py  # трекинг и реестр: запуски, версии, алиасы
+│   ├── export.py               # экспорт: ONNX и проверка паритета
+│   ├── serve.py, container_train.py  # сервис: API инференса и обучение в образе
+│   ├── profiling.py, diagnostics.py, benchmark.py, debug.py  # диагностика
+│   └── cli.py, exceptions.py, __main__.py  # общий вход, ошибки, запуск модулем
+├── tests/                      # тесты от одной функции до полного прогона
+│   ├── conftest.py, test_config.py, test_generate.py, test_data.py  # фикстуры и данные
+│   ├── test_metrics.py, test_model.py, test_stages.py  # метрики, сеть, стадии
+│   ├── test_e2e.py, test_tracking.py, test_registry.py, test_export.py  # прогон, трекинг, реестр, ONNX
+│   ├── test_profiling.py, test_profiling_ext.py  # время, память, градиенты
+│   └── test_serve.py, test_container_train.py  # сервис и обучение в образе
+├── docker/                     # образы обучения и инференса
+│   ├── Dockerfile.train        # тренерский образ, две стадии, с torch
+│   ├── Dockerfile.serve        # сервисный образ без torch
+│   └── requirements-train.txt, requirements-serve.txt  # зависимости образов
+├── k8s/                        # манифесты кластера
+│   ├── kind-config.yaml        # четыре узла и публикация порта 30080
+│   ├── namespace.yaml          # пространства stage и production
+│   ├── pod.yaml                # голый под без владельца
+│   ├── deployment.yaml         # три копии, пробы, лимиты, ссылки на настройки
+│   ├── service.yaml            # постоянный адрес сервиса
+│   ├── configmap.yaml, secret.yaml  # настройки и ключ доступа
+│   ├── pvc.yaml, pv-example.yaml    # заявка на диск и справочный том
+│   └── oom-demo.yaml, quota.yaml    # лимит памяти и квота на namespace
+├── data/                       # артефакты пайплайна под DVC, в git не идут
+├── hw1/                        # отдельный uv-проект первого задания
+├── hw2/README.md               # ветки и Pull Request по Gitflow
+├── hw3/README.md               # данные в DVC и стадии пайплайна
+├── hw4/README.md               # тесты и покрытие
+├── hw5/README.md               # трекинг экспериментов в MLflow
+├── hw6/README.md               # очередь экспериментов и профилирование
+├── hw7/README.md               # реестр моделей и экспорт в ONNX
+├── hw8/README.md               # два образа, тома и кэш слоёв
+├── hw10/README.md              # кластер kind, раскатка и откат
+└── hw11/README.md              # настройки, секреты, том и квоты
 ```
 
-## Два uv-проекта: что и откуда запускать
+Ветки `hw5-mlflow`..`hw11-kubernetes-config` отличаются набором файлов и
+отчётов, полный набор виден на последней ветке.
 
-В репозитории два независимых uv-проекта. Они не конфликтуют: `uv` всегда
-использует **ближайший** `pyproject.toml` вверх по дереву.
+## Как запускать
 
-| Где запускать | Какой проект | Что запускается |
-| --- | --- | --- |
-| `cd hw1` | `hw1/pyproject.toml`, `hw1/uv.lock`, `hw1/.venv` | ДЗ1: `uv sync`, `uv run pytest`, `uv run python -m mlops_hw1`, `uv run ruff check .`, `uv run ty check` |
-| корень | корневой `pyproject.toml`, `uv.lock`, `.venv` | ДЗ3 и ДЗ4: `uv sync`, `uv run dvc repro`, `uv run pytest`, `uv run ruff check .`, `uv run ty check` |
-
-Корневой `pytest` собирает только `tests/` (`testpaths = ["tests"]`),
-поэтому тесты ДЗ1 из корня не запускаются — это сделано намеренно.
-
-## ДЗ1: быстрый старт
-
-```bash
-cd hw1
-uv sync
-uv run python -m mlops_hw1
-uv run pytest
-```
-
-Подробности — в [`hw1/README.md`](hw1/README.md).
-
-## ДЗ2: что сделано с ветками
-
-Подробное описание с SHA коммитов и списком открытых PR —
-в [`hw2/README.md`](hw2/README.md). Кратко:
-
-| Ветка | SHA | Коммит |
-| --- | --- | --- |
-| `main` | `81e9846` | оставлен один uv-проект в hw1 |
-| `develop` | `0ddc16b` | docs: link created pull requests |
-| `feature/add-rms` | `f56886e` | feat: add rms function |
-| `feature/add-mode` | `5247218` | feat: add mode function |
-| `release/0.2.0` | `5920942` | Merge branch 'develop' into release/0.2.0 |
-| `hotfix/0.2.1` | `4c977e1` | fix: handle empty input |
-
-Открыты Pull Request'ы
-[#1](https://github.com/veraterenteva/mlops-basic-terenteva/pull/1),
-[#2](https://github.com/veraterenteva/mlops-basic-terenteva/pull/2),
-[#3](https://github.com/veraterenteva/mlops-basic-terenteva/pull/3),
-[#4](https://github.com/veraterenteva/mlops-basic-terenteva/pull/4).
-
-## ДЗ3: пайплайн и DVC
+Пайплайн. `uv sync` ставит зависимости из `uv.lock`, `dvc repro` проходит по
+стадиям и берёт готовые результаты из кеша, если входы не менялись.
 
 ```bash
 uv sync
 uv run dvc repro
 ```
 
-Стадии: `generate → prepare → train → evaluate`. Результат прогона:
-
-```text
-mse: 0.297656
-rmse: 0.545579
-mae: 0.428315
-r2: 0.994599
-```
-
-Данные версионируются через DVC, remote — локальная папка вне репозитория.
-Подробности и объяснение, что такое локальный remote, —
-в [`hw3/README.md`](hw3/README.md).
-
-## ДЗ4: тесты и покрытие
+Трекинг. Сервер MLflow запускается в отдельной консоли и хранит записи в
+SQLite, а команда `track` записывает прогон в MLflow.
 
 ```bash
-uv run pytest
+uv run mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri sqlite:///mlflow.db --default-artifact-root ./mlruns
+set "MLFLOW_TRACKING_URI=http://127.0.0.1:5000" && uv run python -m mlops.cli track --run-name baseline-defaults
 ```
 
-```text
-105 passed
-TOTAL  440 stmts  5 miss  99%
-Required test coverage of 85% reached. Total coverage: 98.86%
-```
-
-Тесты трёх уровней — `unit`, `integration`, `e2e`; используются фикстуры,
-параметризация, `pytest.raises`, `pytest.approx`, `tmp_path` и фабрика фикстур.
-Подробности — в [`hw4/README.md`](hw4/README.md).
-
-## Полная проверка репозитория
+Сервис. Образ собирается без torch, модель монтируется в него только для
+чтения, поэтому один образ обслуживает любую версию из реестра.
 
 ```bash
-# ДЗ3 и ДЗ4
+docker build -f docker/Dockerfile.serve -t mlops-serve:0.1.0 .
+docker run -d --name mlops-serve -p 8000:8000 -v "%CD%/data:/models:ro" mlops-serve:0.1.0
+curl http://127.0.0.1:8000/health
+curl -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" -d "{\"features\": [[1.0, 2.0, 3.0]]}"
+```
+
+На Windows есть две особенности, обе про консоль, а не про сам проект.
+Значение переменной берётся в кавычки, в форме `set "VAR=value"`, иначе в
+конец значения попадёт пробел. Консоль работает в кодировке cp1251, поэтому
+перед запуском выставляется `set "PYTHONIOENCODING=utf-8"`.
+
+## Полная проверка
+
+Тесты и линтеры:
+
+```bash
 uv sync
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
 uv run ty check
+```
+
+DVC:
+
+```bash
+uv run dvc status
 uv run dvc repro
-
-# ДЗ1 (отдельный проект)
-cd hw1
-uv sync
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
-uv run ty check
+uv run dvc exp list -A
 ```
+
+MLflow и реестр:
+
+```bash
+uv run mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri sqlite:///mlflow.db --default-artifact-root ./mlruns
+set "MLFLOW_TRACKING_URI=http://127.0.0.1:5000" && uv run mlflow experiments search
+uv run python -m mlops.cli onnx-predict --model data/model.onnx --features 1.0,2.0,3.0
+```
+
+Docker:
+
+```bash
+docker build -f docker/Dockerfile.serve -t mlops-serve:0.1.0 .
+docker build -f docker/Dockerfile.train -t mlops-train:0.1.0 .
+docker exec mlops-serve python -c "import torch"
+```
+
+Kubernetes:
+
+```bash
+kind create cluster --config k8s/kind-config.yaml
+kind load docker-image mlops-serve:0.1.2 --name mlops
+kubectl apply -f k8s/ -n stage
+kubectl get nodes,deploy,pods,svc,pvc -n stage -o wide
+curl -s -i http://localhost:30080/health
+kubectl rollout history deployment/mlops-serve -n stage
+```
+
+## Про происхождение данных
+
+Признаки синтетические, а закон, по которому считается цель, известен и
+записан в отчётах. Поэтому метрики сравнимы между запусками: разница в r2
+означает разницу в обучении, а не в наборе данных. На реальных данных так не
+получится: правильное правило неизвестно и сравнение идёт вслепую.
