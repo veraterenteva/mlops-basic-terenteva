@@ -1,0 +1,366 @@
+# Пайплайн непрерывной интеграции: набор проверок, которые запускаются на
+# каждый коммит и на каждый pull request, а не по памяти разработчика.
+#
+# Порядок такой: сначала дешёвый линтер, потому что нет смысла тратить минуты
+# на тесты в коде, который не проходит стиль. Всё, что зависит от линтера,
+# идёт после него и параллельно друг другу. Бесконечный кэш и матрица стоят
+# отдельно, а релиз — последним и только на главной ветке.
+
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+      - hw12-ci
+  # Любой pull request, включая черновики: проверка нужна до слияния.
+  pull_request:
+  # Ручной запуск для ветки, которую не хочется коммитить только ради тестов.
+  workflow_dispatch:
+    inputs:
+      run_slow:
+        description: "Запустить медленные тесты"
+        type: boolean
+        required: false
+        default: false
+
+# Пайплайну нужен только код репозитория; artefacts живут внутри Actions.
+permissions:
+  contents: read
+
+# Новый коммит в ту же ветку отменяет предыдущий прогон: результат устарел
+# ещё до того, как дошёл до конца.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Версия uv зафиксирована: кэш зависимостей и поведение `uv run` должны
+  # совпадать с локальными, где стоит та же версия.
+  UV_VERSION: "0.11.26"
+
+jobs:
+  lint:
+    name: Линтер и типы
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.26"
+          enable-cache: true
+
+      - name: Установить зависимости
+        run: uv sync --frozen
+
+      - name: Проверить стиль
+        run: uv run ruff check .
+
+      - name: Проверить форматирование
+        run: uv run ruff format --check .
+
+      - name: Проверить типы
+        run: uv run ty check
+
+  test-unit:
+    name: Быстрые тесты
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.26"
+          enable-cache: true
+
+      - name: Установить зависимости
+        run: uv sync --frozen
+
+      # --no-cov обязателен: порог покрытия 85% записан в addopts и относится
+      # ко всему набору. На одной группе он честно падает (76%), поэтому
+      # покрытие считает отдельная задача coverage, а не эта.
+      - name: Запустить быстрые тесты
+        run: uv run pytest -m unit -q --no-cov
+
+  test-integration:
+    name: Интеграционные тесты
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.26"
+          enable-cache: true
+
+      - name: Установить зависимости
+        run: uv sync --frozen
+
+      - name: Запустить интеграционные тесты
+        run: uv run pytest -m integration -q --no-cov
+
+  # Цепочка unit -> e2e: сквозной прогон дороже и проверяет то же самое, что
+  # быстрые тесты, только целиком, поэтому он ждёт их, а не идёт рядом.
+  test-e2e:
+    name: Сквозные тесты
+    needs: test-unit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.26"
+          enable-cache: true
+
+      - name: Установить зависимости
+        run: uv sync --frozen
+
+      - name: Запустить сквозные тесты
+        run: uv run pytest -m e2e -q --no-cov
+
+  # Медленная группа отмечена маркером slow: обучение сети и запись моделей
+  # в реестр. Она не нужна на каждом коммите в ветку, поэтому условие ниже
+  # пускает её только вручную, на main или по метке [slow] в сообщении.
+  test-slow:
+    name: Медленные тесты
+    needs: lint
+    if: "${{ (github.event_name == 'workflow_dispatch' && inputs.run_slow == true) || github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[slow]') }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.26"
+          enable-cache: true
+
+      - name: Установить зависимости
+        run: uv sync --frozen
+
+      - name: Запустить медленные тесты
+        run: uv run pytest -m slow -q --no-cov
+
+  # Четыре комбинации: две версии Python и две системы. fail-fast выключен,
+  # потому что падение на windows-3.13 не отменяет смысл остальных трёх
+  # прогонов, а его причину видно только в его собственном логе.
+  test-matrix:
+    name: Матрица ${{ matrix.python-version }} / ${{ matrix.os }}
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      # setup-python ставит нужный интерпретатор, а UV_PYTHON в окружении
+      # задачи говорит uv брать именно его, а не версию из .python-version.
+      - name: Установить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.26"
+          enable-cache: true
+
+      - name: Установить зависимости
+        run: uv sync --frozen
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+
+      - name: Показать версию интерпретатора
+        run: uv run python -V
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+
+      # В матрице гоняется только быстрая группа: четыре полных прогона
+      # не дали бы новой информации о коде, а стоили бы вчетверо дороже.
+      - name: Запустить быстрые тесты
+        run: uv run pytest -m unit -q --no-cov
+        env:
+          UV_PYTHON: ${{ matrix.python-version }}
+
+  pipeline:
+    name: Пайплайн DVC
+    needs:
+      - test-unit
+      - test-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.26"
+          enable-cache: true
+
+      - name: Установить зависимости
+        run: uv sync --frozen
+
+      # Кэш DVC виден явно: ключ меняется вместе с dvc.lock, то есть вместе
+      # с составом стадий и их выходами. Без кэша каждому прогону пришлось бы
+      # обучать модель заново, и он бы ничего не проверял.
+      - name: Восстановить кэш DVC
+        uses: actions/cache@v4
+        with:
+          path: .dvc/cache
+          key: dvc-${{ runner.os }}-${{ hashFiles('dvc.lock') }}
+          restore-keys: |
+            dvc-${{ runner.os }}-
+
+      # dvc remote в этом проекте локальный, на раннере его нет. Обычный
+      # `dvc repro` не требует remote: стадии либо берутся из кэша, либо
+      # выполняются заново, поэтому pull и push здесь не нужны.
+      - name: Прогнать пайплайн
+        run: uv run dvc repro
+
+      - name: Собрать графики
+        run: uv run dvc plots show --out dvc_plots
+
+      - name: Напечатать метрики
+        run: uv run python -c "import json;print(json.load(open('data/metrics.json',encoding='utf-8')))"
+
+      # Артефакт — это файл, сохранённый в интерфейсе Actions. Следующая
+      # задача скачивает его и печатает, чтобы передача была видна.
+      - name: Выгрузить артефакты пайплайна
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-artefacts
+          path: |
+            data/metrics.json
+            data/history.csv
+            data/predictions.csv
+            dvc_plots/
+
+  # Скачивание стоит отдельной задачей: она ждёт только пайплайн, а не все
+  # тесты, и делает передачу артефакта видимой в логе.
+  report:
+    name: Отчёт по артефактам
+    needs: pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.26"
+          enable-cache: true
+
+      - name: Установить зависимости
+        run: uv sync --frozen
+
+      - name: Скачать артефакты пайплайна
+        uses: actions/download-artifact@v4
+        with:
+          name: pipeline-artefacts
+          path: artefacts
+
+      - name: Напечатать метрики из артефакта
+        run: uv run python -c "import json;print(json.load(open('artefacts/data/metrics.json',encoding='utf-8')))"
+
+      - name: Показать состав графиков
+        run: uv run python -c "import pathlib;print(sorted(p.name for p in pathlib.Path('artefacts/dvc_plots').iterdir()))"
+
+  # Покрытие считается один раз и по всему набору. Собирать его из четырёх
+  # частичных прогонов пришлось бы через отдельные файлы .coverage и команду
+  # `coverage combine`, и порог 85% всё равно проверялся бы здесь. Поэтому
+  # задача повторяет полный прогон: он честнее и короче по описанию.
+  coverage:
+    name: Покрытие
+    needs:
+      - test-unit
+      - test-integration
+      - test-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.26"
+          enable-cache: true
+
+      - name: Установить зависимости
+        run: uv sync --frozen
+
+      - name: Прогнать весь набор с порогом покрытия
+        run: uv run pytest -q
+
+      # Если порог не прошёл, файла данных может не быть; шаг про это знает
+      # и молча пропускается, а не падает второй раз.
+      - name: Выгрузить данные покрытия
+        if: hashFiles('.coverage') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-data
+          path: .coverage
+
+  # Релиз — это не «ещё одна проверка», а разрешение выкатывать. Поэтому он
+  # идёт последним, ждёт все три ветки графа и запускается только на push
+  # в main: pull request ничего не публикует.
+  release:
+    name: Релиз
+    needs:
+      - coverage
+      - pipeline
+      - test-matrix
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Получить код
+        uses: actions/checkout@v4
+
+      - name: Установить uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.26"
+          enable-cache: true
+
+      - name: Установить зависимости
+        run: uv sync --frozen
+
+      - name: Скачать артефакты пайплайна
+        uses: actions/download-artifact@v4
+        with:
+          name: pipeline-artefacts
+          path: artefacts
+
+      # Релиз разрешён, только если метрика на месте и модель не хуже порога.
+      - name: Проверить метрику перед публикацией
+        run: uv run python -c "import json;m=json.load(open('artefacts/data/metrics.json',encoding='utf-8'));print(m);assert m['r2'] > 0.5, m"
