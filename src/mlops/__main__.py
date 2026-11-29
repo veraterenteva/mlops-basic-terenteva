@@ -1,4 +1,4 @@
-"""Allow ``python -m mlops`` as a shortcut for the CLI."""
+"""Позволяет запускать ``python -m mlops`` как сокращение для CLI."""
 
 from mlops.cli import main
 

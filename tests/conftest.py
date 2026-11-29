@@ -1,23 +1,14 @@
-"""Shared fixtures for the pipeline tests.
+"""Общие фикстуры для тестов пайплайна.
 
-How the fixtures fit together
+Фикстуры образуют цепочку: params -> raw_csv -> dataset -> clean_dataset ->
+splits -> scaled_splits -> trained_model. Тест запрашивает только нужное звено,
+поэтому подготовка данных написана один раз, а каждый тест начинается из
+известного состояния.
 
-They form a dependency chain:
-
-    params -> raw_csv -> dataset -> clean_dataset -> splits -> trained_model
-
-A test asks only for the link it needs, so the data preparation is written
-once and every test still starts from a well-defined state.
-
-Two rules apply to the whole suite:
-
-1. Everything runs inside ``tmp_path``. No test reads the working
-   directory, writes outside it, or depends on leftovers from a previous
-   run.
-2. No network access and no dependence on the current date.
-
-``params`` deliberately shrinks ``n_samples`` to 40 and sets ``noise`` to
-0.0, which keeps the 100+ tests fast and makes accuracy assertions exact.
+Два правила действуют для всего набора: всё происходит внутри ``tmp_path``, без
+чтения рабочей папки и остатков прошлых прогонов, и никаких обращений в сеть.
+Параметры в ``params`` уменьшены: 40 строк, ``noise=0.0`` и короткое обучение,
+потому что цикл на torch стоит заметно дороже закрытой формулы.
 """
 
 import csv
@@ -26,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import torch
 
 from mlops.config import DEFAULT_PARAMS, Params
 from mlops.data import (
@@ -37,72 +29,63 @@ from mlops.data import (
     train_test_split,
 )
 from mlops.generate import generate_dataset
-from mlops.model import RidgeRegression, save_model
-
-# Parameters
-# A small but valid parameter set. ``noise=0.0`` removes randomness from the
-# target, so tests that check model accuracy do not need loose tolerances.
+from mlops.model import ModelConfig, RegressionMLP, build_model, save_model
 
 
 @pytest.fixture
 def params(tmp_path: Path) -> Params:
-    """Pipeline parameters with fewer rows and no noise."""
+    """Параметры с меньшим числом строк, без шума и с коротким обучением."""
     return {
         **DEFAULT_PARAMS,
         "n_samples": 40,
         "noise": 0.0,
+        "epochs": 60,
     }
 
 
 @pytest.fixture
 def params_file(tmp_path: Path, params: Params) -> Path:
-    """``params.yaml`` on disk, for tests that read the configuration."""
+    """``params.yaml`` на диске для тестов, которым нужен файл конфигурации."""
     path = tmp_path / "params.yaml"
     lines = [f"{key}: {value}" for key, value in params.items()]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
 
-# Data
-# The chain that turns a raw CSV into a trained model. Splitting it into
-# separate fixtures lets each block be tested at its own level without
-# duplicating the preparation code.
-
-
 @pytest.fixture
 def raw_csv(tmp_path: Path, params: Params) -> Path:
-    """A real CSV written by the real generate stage.
+    """Настоящий CSV, записанный настоящей стадией generate.
 
-    This is not a mock: the tests consume exactly the format that the
-    pipeline produces.
+    Здесь нет заглушки: тесты проверяют ровно тот формат, который создаёт
+    пайплайн.
     """
     return generate_dataset(params, tmp_path / "data" / "raw.csv")
 
 
 @pytest.fixture
 def dataset(raw_csv: Path) -> Dataset:
-    """The generated CSV loaded into a ``Dataset``."""
+    """Сгенерированный CSV, прочитанный в ``Dataset``."""
     return load_csv(raw_csv)
 
 
 @pytest.fixture
 def clean_dataset(dataset: Dataset) -> Dataset:
-    """Cleaned dataset, the input for splitting and scaling."""
+    """Очищенный набор данных — вход для разбиения и масштабирования."""
     return clean(dataset)
 
 
 @pytest.fixture
 def splits(clean_dataset: Dataset) -> Splits:
-    """A train/test split with a fixed seed, therefore reproducible."""
+    """Разбиение на train и test с фиксированным seed, то есть воспроизводимое."""
     return train_test_split(clean_dataset, test_size=0.25, seed=7)
 
 
 @pytest.fixture
 def scaled_splits(splits: Splits) -> tuple[Splits, StandardScaler]:
-    """Scaled splits together with the scaler that produced them.
+    """Стандартизованные части выборки вместе с посчитавшим их масштабировщиком.
 
-    The scaler is returned separately because some tests assert on its
-    statistics while others only need the transformed data.
+    Масштабировщик возвращается отдельно: одним тестам нужны его статистики,
+    другим — только преобразованные данные.
     """
     scaler = StandardScaler.fit(splits.train)
     scaled = Splits(
@@ -112,41 +95,62 @@ def scaled_splits(splits: Splits) -> tuple[Splits, StandardScaler]:
     return scaled, scaler
 
 
-# Model
-# A trained model is expensive relative to the rest of a test, so it is
-# built once and shared through fixtures instead of being refitted.
+@pytest.fixture
+def model_config() -> ModelConfig:
+    """Маленькая архитектура под три синтетических признака."""
+    return ModelConfig(n_features=3, hidden_sizes=(8,))
+
+
+def _train_short(
+    dataset: Dataset, config: ModelConfig, epochs: int, seed: int
+) -> RegressionMLP:
+    """Обучает небольшую сеть на одном наборе за несколько полных проходов."""
+    model = build_model(config, seed)
+    features = torch.tensor(dataset.features, dtype=torch.float32)
+    targets = torch.tensor(dataset.targets, dtype=torch.float32).reshape(-1, 1)
+    optimiser = torch.optim.Adam(model.parameters(), lr=0.05)
+    loss_fn = torch.nn.MSELoss()
+
+    model.train()
+    for _ in range(epochs):
+        optimiser.zero_grad()
+        loss = loss_fn(model(features), targets)
+        loss.backward()
+        optimiser.step()
+    model.eval()
+    return model
 
 
 @pytest.fixture
-def trained_model(splits: Splits) -> RidgeRegression:
-    """A model fitted on the train split.
+def trained_model(
+    scaled_splits: tuple[Splits, StandardScaler],
+    model_config: ModelConfig,
+    params: Params,
+) -> RegressionMLP:
+    """Небольшая сеть после короткого детерминированного обучения.
 
-    ``alpha`` is almost zero here: these tests probe the mathematics of the
-    closed-form solution. Regularisation has its own dedicated test.
+    Модель строится один раз и передаётся через фикстуру, потому что обучение
+    дороже остальной части теста. Сеть намеренно узкая: тесты проверяют
+    контракт и способность выучить закон, а не качество на бенчмарке.
     """
-    model = RidgeRegression(alpha=1e-9)
-    return model.fit(splits.train.features, splits.train.targets)
+    scaled, _ = scaled_splits
+    return _train_short(scaled.train, model_config, params["epochs"], params["seed"])
 
 
 @pytest.fixture
-def model_file(tmp_path: Path, trained_model: RidgeRegression) -> Path:
-    """The trained model persisted as JSON."""
-    path = tmp_path / "model.json"
-    save_model(path, trained_model)
+def model_file(tmp_path: Path, trained_model: RegressionMLP) -> Path:
+    """Обученная модель, сохранённая в файл ``.pt``."""
+    path = tmp_path / "model.pt"
+    save_model(path, trained_model, trained_model.config)
     return path
-
-
-# Pipeline working directory
-# Integration and end-to-end tests drive the stages and the CLI, so they
-# need a ready directory that already contains ``params.yaml``.
 
 
 @pytest.fixture
 def pipeline_root(tmp_path: Path, params: Params) -> Path:
-    """A directory containing ``params.yaml`` and nothing else.
+    """Папка, в которой лежит только ``params.yaml``.
 
-    This path is passed to ``--root``, so every artefact is created inside
-    ``tmp_path`` and the repository is never polluted.
+    Этот путь передаётся в ``--root``, поэтому все артефакты создаются внутри
+    ``tmp_path`` и репозиторий остаётся чистым.
     """
     root = tmp_path / "pipeline"
     root.mkdir()
@@ -155,22 +159,16 @@ def pipeline_root(tmp_path: Path, params: Params) -> Path:
     return root
 
 
-# Data factory for negative tests
-# Negative tests need malformed CSV files: no target column, a short row, a
-# header-only file. A factory fixture builds each variant on the spot
-# instead of shipping one static file per case.
-
-
 @pytest.fixture
 def csv_writer() -> Callable[[Path, list[str], list[list[Any]]], Path]:
-    """Factory that writes a CSV with an arbitrary header and rows.
+    """Фабрика, которая пишет CSV с произвольным заголовком и строками.
 
-    A function is returned rather than a path because each negative test
-    needs a different malformed file.
+    Возвращается функция, а не путь: каждому негативному тесту нужен свой
+    испорченный файл.
     """
 
     def write(path: Path, header: list[str], rows: list[list[Any]]) -> Path:
-        """Write ``rows`` under ``header`` and return the path."""
+        """Пишет ``rows`` под ``header`` и возвращает путь."""
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.writer(handle)

@@ -12,31 +12,33 @@
 | 2 | Git Branching | Ветки и Pull Request по Gitflow | [`hw2/README.md`](hw2/README.md) | ☑ |
 | 3 | DVC | Установка DVC, remote, пайплайн и данные | [`hw3/README.md`](hw3/README.md) | ☑ |
 | 4 | Testing | Тесты пайплайна от юнит до e2e, покрытие в pytest | [`hw4/README.md`](hw4/README.md) | ☑ |
+| 5 | Experiment Tracking | MLflow: сервер, четыре рана, сравнение моделей | [`hw5/README.md`](hw5/README.md) | ☑ |
 
 ## Структура репозитория
 
 ```text
 .
 ├── README.md
-├── pyproject.toml              # корневой uv-проект (ДЗ3, ДЗ4)
+├── pyproject.toml              # корневой uv-проект (ДЗ3, ДЗ4, ДЗ5)
 ├── uv.lock
 ├── .python-version
-├── params.yaml                 # параметры пайплайна (DVC)
+├── params.yaml                 # параметры пайплайна (DVC и MLflow)
 ├── dvc.yaml                    # описание стадий
 ├── dvc.lock
 ├── .dvc/                       # кэш и конфигурация DVC
 ├── src/
-│   └── mlops/                  # пайплайн: blocks, config, data, model, metrics,
-│                               #           generate, train, evaluate, cli
-├── tests/                      # тесты ДЗ4 (unit, integration, e2e)
+│   └── mlops/                  # пайплайн: config, data, model, metrics,
+│                               #           generate, train, evaluate, cli,
+│                               #           tracking, experiment
+├── tests/                      # тесты ДЗ4 и ДЗ5 (unit, integration, e2e)
 │   ├── conftest.py
-│   ├── test_blocks.py
 │   ├── test_metrics.py
 │   ├── test_data.py
 │   ├── test_model.py
 │   ├── test_config.py
 │   ├── test_generate.py
 │   ├── test_stages.py
+│   ├── test_tracking.py
 │   └── test_e2e.py
 ├── data/                       # артефакты пайплайна (под DVC)
 ├── hw1/                        # ДЗ1 — отдельный uv-проект
@@ -46,7 +48,8 @@
 │   └── tests/test_stats.py
 ├── hw2/README.md               # ДЗ2 — описание веток и PR
 ├── hw3/README.md               # ДЗ3 — DVC
-└── hw4/README.md               # ДЗ4 — тесты
+├── hw4/README.md               # ДЗ4 — тесты
+└── hw5/README.md               # ДЗ5 — трекинг экспериментов
 ```
 
 ## Два uv-проекта: что и откуда запускать
@@ -57,10 +60,10 @@
 | Где запускать | Какой проект | Что запускается |
 | --- | --- | --- |
 | `cd hw1` | `hw1/pyproject.toml`, `hw1/uv.lock`, `hw1/.venv` | ДЗ1: `uv sync`, `uv run pytest`, `uv run python -m mlops_hw1`, `uv run ruff check .`, `uv run ty check` |
-| корень | корневой `pyproject.toml`, `uv.lock`, `.venv` | ДЗ3 и ДЗ4: `uv sync`, `uv run dvc repro`, `uv run pytest`, `uv run ruff check .`, `uv run ty check` |
+| корень | корневой `pyproject.toml`, `uv.lock`, `.venv` | ДЗ3, ДЗ4 и ДЗ5: `uv sync`, `uv run dvc repro`, `uv run pytest`, `uv run mlflow server`, `uv run python -m mlops.cli track`, `uv run ruff check .`, `uv run ty check` |
 
-Корневой `pytest` собирает только `tests/` (`testpaths = ["tests"]`),
-поэтому тесты ДЗ1 из корня не запускаются — это сделано намеренно.
+Корневой `pytest` собирает только `tests/` (`testpaths = ["tests"]`), поэтому
+тесты ДЗ1 из корня не запускаются.
 
 ## ДЗ1: быстрый старт
 
@@ -110,8 +113,7 @@ r2: 0.994599
 ```
 
 Данные версионируются через DVC, remote — локальная папка вне репозитория.
-Подробности и объяснение, что такое локальный remote, —
-в [`hw3/README.md`](hw3/README.md).
+Подробности — в [`hw3/README.md`](hw3/README.md).
 
 ## ДЗ4: тесты и покрытие
 
@@ -129,16 +131,34 @@ Required test coverage of 85% reached. Total coverage: 98.86%
 параметризация, `pytest.raises`, `pytest.approx`, `tmp_path` и фабрика фикстур.
 Подробности — в [`hw4/README.md`](hw4/README.md).
 
+## ДЗ5: трекинг экспериментов
+
+```bash
+uv run mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri sqlite:///mlflow.db --default-artifact-root ./mlruns
+uv run python -m mlops.cli track --tracking-uri http://127.0.0.1:5000 --run-name baseline-defaults
+```
+
+```text
+r2: 0.991880
+mlflow run id: adb301d7edfb494db893fc41b61b32e9
+```
+
+Модель переведена на PyTorch MLP. Трекинг добавлен отдельным слоем поверх
+DVC-пайплайна, поэтому `dvc repro` работает и без сервера. Записаны четыре рана
+(базовый, широкая сеть, большой шаг обучения, недообученная сеть), сравнение
+и разбор — в [`hw5/README.md`](hw5/README.md).
+
 ## Полная проверка репозитория
 
 ```bash
-# ДЗ3 и ДЗ4
+# ДЗ3, ДЗ4 и ДЗ5
 uv sync
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .
 uv run ty check
 uv run dvc repro
+uv run python -m mlops.cli track --help
 
 # ДЗ1 (отдельный проект)
 cd hw1

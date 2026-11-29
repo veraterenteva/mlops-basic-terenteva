@@ -25,6 +25,12 @@ htmlcov/
 /data/*
 !/data/.gitignore
 
+# MLflow: local tracking store, backend database and artefact root
+mlruns/
+mlflow.db
+mlflow.db-*
+mlartifacts/
+
 # OS / editor
 .idea/
 .vscode/

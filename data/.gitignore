@@ -2,4 +2,5 @@
 /train.csv
 /test.csv
 /scaler.json
-/model.json
+/model.pt
+/history.json

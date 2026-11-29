@@ -31,16 +31,21 @@ stages:
   train:
     cmd: uv run python -m mlops.cli train
     deps:
-      - src/mlops/train.py
       - src/mlops/model.py
-      - src/mlops/blocks.py
+      - src/mlops/train.py
       - src/mlops/data.py
       - data/train.csv
     params:
       - params.yaml:
-          - ridge_alpha
+          - hidden_sizes
+          - epochs
+          - learning_rate
+          - batch_size
+          - weight_decay
+          - seed
     outs:
-      - data/model.json
+      - data/model.pt
+      - data/history.json
 
   evaluate:
     cmd: uv run python -m mlops.cli evaluate
@@ -49,7 +54,7 @@ stages:
       - src/mlops/metrics.py
       - src/mlops/model.py
       - data/test.csv
-      - data/model.json
+      - data/model.pt
     metrics:
       - data/metrics.json:
           cache: false

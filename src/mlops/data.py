@@ -1,4 +1,4 @@
-"""Data loading, cleaning, splitting and feature scaling."""
+"""Чтение, очистка, разбиение и масштабирование табличных данных."""
 
 import csv
 import json
@@ -9,7 +9,7 @@ from pathlib import Path
 
 @dataclass(frozen=True)
 class Dataset:
-    """A tabular dataset: feature rows, targets and column names."""
+    """Таблица: строки признаков, целевые значения и имена колонок."""
 
     features: list[list[float]]
     targets: list[float]
@@ -24,7 +24,7 @@ class Dataset:
 
 
 def load_csv(path: Path, target_column: str = "target") -> Dataset:
-    """Read a CSV file produced by the generator stage."""
+    """Читает CSV, который записала стадия generate."""
     if not path.exists():
         raise FileNotFoundError(f"dataset not found: {path}")
 
@@ -57,7 +57,7 @@ def load_csv(path: Path, target_column: str = "target") -> Dataset:
 
 
 def clean(dataset: Dataset) -> Dataset:
-    """Drop rows with missing or non-finite values and de-duplicate."""
+    """Убирает строки с пропусками и NaN и удаляет полные дубликаты."""
     if not dataset.features:
         raise ValueError("dataset must not be empty")
 
@@ -69,7 +69,7 @@ def clean(dataset: Dataset) -> Dataset:
         key = (*features, target)
         if key in seen:
             continue
-        if any(value != value for value in key):  # NaN check without math.isnan
+        if any(value != value for value in key):  # проверка на NaN без math.isnan
             continue
         seen.add(key)
         clean_features.append(list(features))
@@ -87,14 +87,14 @@ def clean(dataset: Dataset) -> Dataset:
 
 @dataclass(frozen=True)
 class Splits:
-    """Train and test parts of a dataset."""
+    """Обучающая и тестовая части одного набора данных."""
 
     train: Dataset
     test: Dataset
 
 
 def train_test_split(dataset: Dataset, test_size: float, seed: int) -> Splits:
-    """Shuffle the dataset and split it into train and test parts."""
+    """Перемешивает данные и делит их на обучающую и тестовую части."""
     if not 0.0 < test_size < 1.0:
         raise ValueError("test_size must be between 0 and 1")
     if len(dataset) < 2:
@@ -121,14 +121,14 @@ def train_test_split(dataset: Dataset, test_size: float, seed: int) -> Splits:
 
 @dataclass(frozen=True)
 class StandardScaler:
-    """Zero-mean, unit-variance feature scaling."""
+    """Приведение признаков к нулевому среднему и единичной дисперсии."""
 
     means: list[float]
     stds: list[float]
 
     @classmethod
     def fit(cls, dataset: Dataset) -> "StandardScaler":
-        """Compute per-feature mean and standard deviation."""
+        """Считает среднее и стандартное отклонение для каждого признака."""
         if not dataset.features:
             raise ValueError("dataset must not be empty")
 
@@ -144,7 +144,7 @@ class StandardScaler:
         return cls(means=means, stds=stds)
 
     def transform(self, dataset: Dataset) -> Dataset:
-        """Apply the stored statistics to a dataset."""
+        """Применяет сохранённые статистики к набору данных."""
         if dataset.n_features != len(self.means):
             raise ValueError("dataset feature count does not match the scaler")
 
@@ -162,12 +162,12 @@ class StandardScaler:
         )
 
     def to_dict(self) -> dict[str, list[float]]:
-        """Serialise the scaler to a JSON-compatible mapping."""
+        """Превращает масштабировщик в словарь, пригодный для JSON."""
         return {"means": self.means, "stds": self.stds}
 
     @classmethod
     def from_dict(cls, payload: dict[str, list[float]]) -> "StandardScaler":
-        """Restore a scaler from its JSON representation."""
+        """Восстанавливает масштабировщик из JSON-представления."""
         means = [float(value) for value in payload["means"]]
         stds = [float(value) for value in payload["stds"]]
         if len(means) != len(stds):
@@ -176,7 +176,7 @@ class StandardScaler:
 
 
 def write_dataset(path: Path, dataset: Dataset) -> None:
-    """Write a dataset back to CSV."""
+    """Записывает набор данных обратно в CSV."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
@@ -186,13 +186,13 @@ def write_dataset(path: Path, dataset: Dataset) -> None:
 
 
 def save_scaler(path: Path, scaler: StandardScaler) -> None:
-    """Persist a scaler as JSON."""
+    """Сохраняет масштабировщик в JSON."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(scaler.to_dict(), indent=2), encoding="utf-8")
 
 
 def load_scaler(path: Path) -> StandardScaler:
-    """Load a scaler from JSON."""
+    """Читает масштабировщик из JSON."""
     if not path.exists():
         raise FileNotFoundError(f"scaler not found: {path}")
     payload = json.loads(path.read_text(encoding="utf-8"))
@@ -202,7 +202,11 @@ def load_scaler(path: Path) -> StandardScaler:
 def prepare_dataset(
     raw_path: Path, params_seed: int, test_size: float, data_dir: Path
 ) -> tuple[Path, Path, Path]:
-    """Clean the raw dataset, split it and persist train, test and scaler files."""
+    """Чистит сырые данные, делит их и сохраняет train, test и масштабировщик.
+
+    Масштабировщик обучается только на train-части: если считать средние по
+    всей выборке, тестовая часть повлияет на обучение через эти статистики.
+    """
     dataset = clean(load_csv(raw_path))
     splits = train_test_split(dataset, test_size=test_size, seed=params_seed)
     scaler = StandardScaler.fit(splits.train)
