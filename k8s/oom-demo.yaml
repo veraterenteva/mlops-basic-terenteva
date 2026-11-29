@@ -1,0 +1,38 @@
+# Демонстрационный под: лимит памяти 64Mi и процесс, который просит больше.
+# Нужен, чтобы увидеть второе следствие limits — при выходе за лимит памяти
+# процесс убивают, а не замедляют. Под одноразовый: после съёмки вывода он
+# удаляется и в раскатке не участвует.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: memory-hog
+  labels:
+    app: memory-hog
+    app.kubernetes.io/part-of: mlops-basic
+spec:
+  # Always, а не Never: с ним kubelet перезапускает контейнер после убийства, и
+  # в колонке RESTARTS видно, что под не просто упал один раз, а падает
+  # постоянно, пока его не удалят.
+  restartPolicy: Always
+  containers:
+    - name: memory-hog
+      image: mlops-serve:0.1.2
+      imagePullPolicy: IfNotPresent
+      # Байты складываются в список, поэтому ссылки живы и память не
+      # освобождается: иначе Python собрал бы мусор и остался под лимитом.
+      command:
+        - python
+        - -c
+        - |
+          chunks = []
+          while True:
+              chunks.append(bytearray(8 * 1024 * 1024))
+      resources:
+        # Потолок намеренно ниже того, что просит цикл: 64Mi хватает на
+        # интерпретатор и пару шагов, а третий шаг уже за лимитом.
+        requests:
+          cpu: 100m
+          memory: 32Mi
+        limits:
+          cpu: 500m
+          memory: 64Mi

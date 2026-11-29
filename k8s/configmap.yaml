@@ -1,0 +1,16 @@
+# ConfigMap: набор пар «ключ — значение» для настроек, которые не секрет.
+# Путь к графу и уровень логирования — читаемые факты о развёртывании: их не
+# стыдно показать в репозитории, и именно поэтому они живут здесь, а не в
+# образе. Один и тот же образ обслуживает stage и production, а различие сред
+# задаётся этим файлом.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mlops-serve-config
+  labels:
+    app: mlops-serve
+    app.kubernetes.io/part-of: mlops-basic
+# data — значения строками; Kubernetes не пытается угадать тип и отдаёт их как есть.
+data:
+  MLOPS_MODEL_PATH: /models/model.onnx
+  MLOPS_LOG_LEVEL: INFO
