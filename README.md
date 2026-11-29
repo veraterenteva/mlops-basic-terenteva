@@ -14,6 +14,7 @@
 | 4 | Testing | Тесты пайплайна от юнит до e2e, покрытие в pytest | [`hw4/README.md`](hw4/README.md) | ☑ |
 | 5 | Experiment Tracking | MLflow: сервер, четыре рана, сравнение моделей | [`hw5/README.md`](hw5/README.md) | ☑ |
 | 6 | DVC-эксперименты и профилирование | Очередь экспериментов DVC, графики, torch.profiler, профиль памяти, нормы градиентов | [`hw6/README.md`](hw6/README.md) | ☑ |
+| 7 | [Model Registry и ONNX](hw7/README.md) | Версии и алиасы champion/challenger, откат, экспорт в ONNX с проверкой паритета | ☑ |
 
 ## Структура репозитория
 
@@ -32,8 +33,9 @@
 │                               #           generate, train, evaluate, cli,
 │                               #           tracking, experiment,
 │                               #           provenance, profiling, diagnostics,
-│                               #           debug, benchmark
-├── tests/                      # тесты ДЗ4—ДЗ6 (unit, integration, e2e)
+│                               #           debug, benchmark,
+│                               #           registry, export, exceptions
+├── tests/                      # тесты ДЗ4—ДЗ7 (unit, integration, e2e)
 │   ├── conftest.py
 │   ├── test_metrics.py
 │   ├── test_data.py
@@ -44,6 +46,8 @@
 │   ├── test_tracking.py
 │   ├── test_profiling.py
 │   ├── test_profiling_ext.py
+│   ├── test_registry.py
+│   ├── test_export.py
 │   └── test_e2e.py
 ├── data/                       # артефакты пайплайна (под DVC)
 ├── hw1/                        # ДЗ1 — отдельный uv-проект
@@ -55,7 +59,8 @@
 ├── hw3/README.md               # ДЗ3 — DVC
 ├── hw4/README.md               # ДЗ4 — тесты
 ├── hw5/README.md               # ДЗ5 — трекинг экспериментов
-└── hw6/README.md               # ДЗ6 — DVC-эксперименты и профилирование
+├── hw6/README.md               # ДЗ6 — DVC-эксперименты и профилирование
+└── hw7/README.md               # ДЗ7 — реестр моделей и ONNX
 ```
 
 ## Два uv-проекта: что и откуда запускать
@@ -66,7 +71,7 @@
 | Где запускать | Какой проект | Что запускается |
 | --- | --- | --- |
 | `cd hw1` | `hw1/pyproject.toml`, `hw1/uv.lock`, `hw1/.venv` | ДЗ1: `uv sync`, `uv run pytest`, `uv run python -m mlops_hw1`, `uv run ruff check .`, `uv run ty check` |
-| корень | корневой `pyproject.toml`, `uv.lock`, `.venv` | ДЗ3—ДЗ6: `uv sync`, `uv run dvc repro`, `uv run pytest`, `uv run mlflow server`, `uv run python -m mlops.cli track`, `uv run dvc exp run --run-all`, `uv run python -m mlops.cli profile`, `uv run ruff check .`, `uv run ty check` |
+| корень | корневой `pyproject.toml`, `uv.lock`, `.venv` | ДЗ3—ДЗ7: `uv sync`, `uv run dvc repro`, `uv run pytest`, `uv run mlflow server`, `uv run python -m mlops.cli track`, `uv run python -m mlops.cli promote`, `uv run python -m mlops.cli export --alias champion`, `uv run python -m mlops.cli onnx-predict`, `uv run dvc exp run --run-all`, `uv run python -m mlops.cli profile`, `uv run ruff check .`, `uv run ty check` |
 
 Корневой `pytest` собирает только `tests/` (`testpaths = ["tests"]`), поэтому
 тесты ДЗ1 из корня не запускаются.
@@ -175,10 +180,31 @@ DVC и сравнены таблицей, обучение профилиров�
 победила базовая конфигурация `[16, 16]` с шагом 0.05: ни один вариант её не
 обошёл. Подробности — в [`hw6/README.md`](hw6/README.md).
 
+## ДЗ7: реестр моделей и ONNX
+
+```bash
+uv run python -m mlops.cli register --run-name deep-net-hw7 --set-alias challenger
+uv run python -m mlops.cli promote --version 3 --alias champion
+uv run python -m mlops.cli export --alias champion --output data/model.onnx
+```
+
+```text
+aliases: {'challenger': '3', 'champion': '3'}
+parity over 20 test rows: max_abs_diff=9.53674316406e-07 mean_abs_diff=4.03076410294e-07 atol=1e-05 PASS
+torch imported in this process: False
+```
+
+В реестре `synthetic-regression-mlp` три версии, чемпионом стала третья
+(`[32, 32]`, `test_r2=0.992422` против `0.991880` у первой). Алиас двигается
+одной командой в обе стороны, поэтому откат на версию 1 — та же одна команда.
+Модель публикуется в ONNX с проверкой паритета: максимум расхождения с
+PyTorch — `9.5e-07` при допуске `1e-05`, а `onnx-predict` считает ту же строку
+без импорта torch. Подробности — в [`hw7/README.md`](hw7/README.md).
+
 ## Полная проверка репозитория
 
 ```bash
-# ДЗ3—ДЗ6
+# ДЗ3—ДЗ7
 uv sync
 uv run pytest
 uv run ruff check .
@@ -187,6 +213,9 @@ uv run ty check
 uv run dvc repro
 uv run python -m mlops.cli track --help
 uv run python -m mlops.cli stats
+uv run python -m mlops.cli register --help
+uv run python -m mlops.cli promote --help
+uv run python -m mlops.cli onnx-predict --help
 uv run python -m mlops.cli profile --help
 uv run python -m mlops.debug
 uv run python -m mlops.benchmark --steps 40

@@ -67,6 +67,24 @@ stages:
     metrics:
       - data/metrics.json
 
+  # Стадия экспортирует ONNX из data/model.pt: это тот же файл весов в другом
+  # контейнере, и пересобирается он за миллисекунды без сети.
+  # Алиас (@champion) намеренно не зависимость: он живёт в MLflow и может быть
+  # переставлен без коммита, поэтому стадия на нём никогда не сказала бы
+  # «актуально». Публикация версии из реестра — отдельный шаг релиза.
+  export:
+    cmd: >
+      uv run python -m mlops.cli export
+      --from-file data/model.pt --output data/model.onnx
+    deps:
+      - src/mlops/export.py
+      - src/mlops/model.py
+      - src/mlops/cli.py
+      - data/model.pt
+      - data/test.csv
+    outs:
+      - data/model.onnx
+
 plots:
   - Learning curve:
       template: linear

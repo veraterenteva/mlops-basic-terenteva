@@ -28,9 +28,11 @@ from mlops.tracking import (
     log_data_metadata,
     log_git_metadata,
     log_history,
+    log_model_config,
     log_params_dict,
     log_test_metrics,
     log_text_artifact,
+    log_torch_model,
     start_run,
 )
 from mlops.train import train_model
@@ -148,9 +150,25 @@ def run_experiment(
 
         log_text_artifact("model_summary.txt", model_summary(paths.model))
         log_artifacts(_artifact_paths(paths))
+        _log_registry_ready_model(paths.model)
     except BaseException:
         end_run("FAILED")
         raise
 
     end_run("FINISHED")
     return {"metrics": metrics, "run": context, "history": history}
+
+
+def _log_registry_ready_model(model_path: Path) -> None:
+    """Складывает обученную модель в запуск так, как её ждёт реестр.
+
+    Регистрация здесь намеренно не делается: это отдельный шаг CLI
+    (:func:`mlops.registry.register_from_run`), иначе каждый эксперимент
+    становился бы кандидатом в рабочую модель. Обе записи идут вместе, потому
+    что завершённый запуск без загружаемой модели — это ошибка, которая
+    всплывёт только при перезапуске сервиса.
+    """
+    model = load_model(model_path)
+    parameter_count = sum(parameter.numel() for parameter in model.parameters())
+    log_model_config(model.config, parameter_count)
+    log_torch_model(model, model.config.n_features)

@@ -3,6 +3,7 @@
 /test.csv
 /scaler.json
 /model.pt
+/model.onnx
 /history.json
 /history.csv
 /stats.json

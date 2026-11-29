@@ -17,11 +17,17 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 import mlflow
 import yaml
+
+if TYPE_CHECKING:
+    # Только для аннотаций: ``mlops.model`` тянет torch, и импорт на уровне
+    # модуля заставил бы платить за него каждого, кто просто пишет в трекер.
+    # Функции ниже получают эти объекты аргументами и сами их не создают.
+    from mlops.model import ModelConfig, RegressionMLP
 
 DEFAULT_TRACKING_URI = "http://127.0.0.1:5000"
 
@@ -312,6 +318,60 @@ def log_artifacts(paths: list[Path]) -> None:
     for path in paths:
         if path.exists():
             mlflow.log_artifact(str(path))
+
+
+def log_torch_model(
+    model: "RegressionMLP",
+    n_features: int,
+    artifact_path: str = "model",
+) -> None:
+    """Кладёт модель в запуск в том формате, который читает реестр.
+
+    В mlflow 3 ``mlflow.pytorch.log_model`` создаёт отдельную сущность Logged
+    Model и не оставляет каталога ``model/`` внутри запуска, поэтому
+    ``runs:/<run_id>/model`` не находит файл и регистрация версии падает.
+    ``save_model`` с последующим ``log_artifacts`` пишет те же файлы формата
+    обычным артефактом запуска.
+
+    ``input_example`` — одна строка DataFrame, по ней записывается сигнатура:
+    три числа на входе, одно на выходе. ``serialization_format="pickle"``
+    указан явно, потому что формат по умолчанию ``pt2`` теряет атрибут
+    ``config``, от которого зависит :func:`mlops.model.load_model`.
+    """
+    import pandas as pd
+
+    columns = [f"f{index}" for index in range(n_features)]
+    example = pd.DataFrame([[0.0] * n_features], columns=columns)
+    with tempfile.TemporaryDirectory() as staging:
+        mlflow.pytorch.save_model(
+            model,
+            staging,
+            input_example=example,
+            serialization_format="pickle",
+            # Артефакт распаковывается в ``mlops.model.RegressionMLP``, поэтому
+            # сервисному окружению нужен не только torch, но и этот проект.
+            pip_requirements=["torch", "mlops-basic-terenteva"],
+        )
+        mlflow.log_artifacts(staging, artifact_path)
+
+
+def log_model_config(config: "ModelConfig", parameter_count: int) -> None:
+    """Записывает архитектуру тегами запуска, рядом с параметрами.
+
+    Параметры описывают задание на обучение, а эти теги описывают артефакт:
+    ``hidden_sizes`` говорит, что просили, ``model.hidden_sizes`` — что
+    действительно сохранили.
+    """
+    hidden = ",".join(str(size) for size in config.hidden_sizes)
+    mlflow.set_tags(
+        {
+            "model.class": "RegressionMLP",
+            "model.n_features": str(config.n_features),
+            "model.hidden_sizes": hidden,
+            "model.parameters": str(parameter_count),
+            "model.serialization_format": "pickle",
+        }
+    )
 
 
 def log_text_artifact(name: str, text: str) -> None:

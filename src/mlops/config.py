@@ -69,6 +69,11 @@ class Paths:
         return self.data_dir / "model.pt"
 
     @property
+    def onnx(self) -> Path:
+        """ONNX translation of ``model.pt``, written by the export stage."""
+        return self.data_dir / "model.onnx"
+
+    @property
     def history(self) -> Path:
         return self.data_dir / "history.json"
 
