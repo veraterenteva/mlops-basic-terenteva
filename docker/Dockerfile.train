@@ -1,0 +1,84 @@
+# Образ обучения. Собирается в два этапа: в первом ставятся зависимости во
+# временный virtualenv, во второй копируется только готовый virtualenv, поэтому
+# сборочный мусор в поставляемый образ не попадает. Ни uv, ни dvc внутри нет:
+# оркестрация была снаружи, до запуска контейнера.
+
+ARG PYTHON_VERSION=3.12
+
+# =============================================================================
+# Этап 1: сборка зависимостей
+# =============================================================================
+FROM python:${PYTHON_VERSION}-slim AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /build
+
+# Отдельный virtualenv — один каталог, который целиком копируется во второй
+# этап, и системный интерпретатор остаётся чистым.
+RUN python -m venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
+
+# Зависимости раньше кода и точные версии из requirements: requirements
+# меняется редко, поэтому слой установки остаётся в кэше при правке исходников.
+COPY docker/requirements-train.txt /build/requirements-train.txt
+
+# Колесо torch с PyPI содержит CUDA-библиотеки, которые здесь нечем занять,
+# поэтому установка идёт с дополнительного индекса CPU-сборок.
+RUN pip install --no-cache-dir --disable-pip-version-check \
+        --extra-index-url https://download.pytorch.org/whl/cpu \
+        -r /build/requirements-train.txt
+
+# =============================================================================
+# Этап 2: то, что поставляется
+# =============================================================================
+FROM python:${PYTHON_VERSION}-slim AS runtime
+
+ARG APP_VERSION=0.1.0
+
+ARG APP_UID=1000
+ARG APP_GID=1000
+
+# PYTHONUNBUFFERED, чтобы сводка появлялась в `docker logs` по ходу работы, и
+# PYTHONPATH, чтобы `python -m mlops.container_train` находил пакет без установки.
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/src \
+    PATH=/opt/venv/bin:$PATH
+
+WORKDIR /app
+
+# Процесс работает не от root: тренер пишет артефакты, и от администратора он
+# оставил бы на bind mount файлы, принадлежащие root. uid 1000 — первый обычный
+# пользователь в дистрибутиве и в виртуальной машине Docker Desktop.
+RUN groupadd --gid "${APP_GID}" appuser \
+    && useradd --uid "${APP_UID}" --gid "${APP_GID}" --create-home --shell /bin/sh appuser
+
+# Из первого этапа берётся только готовый virtualenv, больше ничего.
+COPY --from=builder /opt/venv /opt/venv
+
+# Код после зависимостей, ради кэша слоёв.
+COPY --chown=appuser:appuser src/mlops /app/src/mlops
+
+# params.yaml — это конфигурация, а не вес модели, поэтому она едет в образе.
+COPY --chown=appuser:appuser params.yaml /app/params.yaml
+
+# /app/data создаётся с владельцем appuser: Docker засевает пустой named volume
+# из каталога образа вместе с правами, поэтому файлы не окажутся root-овыми.
+RUN mkdir -p /app/data && chown -R appuser:appuser /app/data
+
+# Модель в образ не копируется: тренер её создаёт, а не читает. Артефакты
+# покидают контейнер через том или bind mount и так переживают его удаление.
+VOLUME ["/app/data"]
+
+USER appuser
+
+LABEL org.opencontainers.image.title="mlops-train" \
+      org.opencontainers.image.version="${APP_VERSION}" \
+      org.opencontainers.image.description="DVC-equivalent training pipeline; torch, onnx, optional mlflow" \
+      org.opencontainers.image.base.name="python:${PYTHON_VERSION}-slim"
+
+# CMD в exec-форме по той же причине, что и у сервиса: сигнал остановки доходит
+# до интерпретатора напрямую.
+CMD ["python", "-m", "mlops.container_train"]

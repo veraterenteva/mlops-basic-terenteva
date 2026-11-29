@@ -38,6 +38,12 @@ mlflow.db
 mlflow.db-*
 mlartifacts/
 
+# Docker: captured build logs from the homework evidence run are scratch, not
+# artefacts. They are pasted into hw8/README.md, so they are not tracked either.
+/build_logs/
+*_build.log
+/layer_cache_build.log
+
 # OS / editor
 .idea/
 .vscode/

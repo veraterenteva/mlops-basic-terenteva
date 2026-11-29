@@ -15,6 +15,7 @@
 | 5 | Experiment Tracking | MLflow: сервер, четыре рана, сравнение моделей | [`hw5/README.md`](hw5/README.md) | ☑ |
 | 6 | DVC-эксперименты и профилирование | Очередь экспериментов DVC, графики, torch.profiler, профиль памяти, нормы градиентов | [`hw6/README.md`](hw6/README.md) | ☑ |
 | 7 | [Model Registry и ONNX](hw7/README.md) | Версии и алиасы champion/challenger, откат, экспорт в ONNX с проверкой паритета | ☑ |
+| 8 | [Docker](hw8/README.md) | Два образа: обучение и инференс без torch, волюмы, non-root, кэш слоёв | ☑ |
 
 ## Структура репозитория
 
@@ -34,8 +35,9 @@
 │                               #           tracking, experiment,
 │                               #           provenance, profiling, diagnostics,
 │                               #           debug, benchmark,
-│                               #           registry, export, exceptions
-├── tests/                      # тесты ДЗ4—ДЗ7 (unit, integration, e2e)
+│                               #           registry, export, exceptions,
+│                               #           serve (ДЗ8), container_train (ДЗ8)
+├── tests/                      # тесты ДЗ4—ДЗ8 (unit, integration, e2e)
 │   ├── conftest.py
 │   ├── test_metrics.py
 │   ├── test_data.py
@@ -48,7 +50,15 @@
 │   ├── test_profiling_ext.py
 │   ├── test_registry.py
 │   ├── test_export.py
+│   ├── test_serve.py           # ДЗ8 — сервис инференса
+│   ├── test_container_train.py # ДЗ8 — обучение внутри контейнера
 │   └── test_e2e.py
+├── docker/                     # ДЗ8 — образы
+│   ├── Dockerfile.serve        #    сервис: без torch
+│   ├── Dockerfile.train        #    обучение: multi-stage
+│   ├── requirements-serve.txt
+│   └── requirements-train.txt
+├── .dockerignore               # ДЗ8 — что не попадает в контекст сборки
 ├── data/                       # артефакты пайплайна (под DVC)
 ├── hw1/                        # ДЗ1 — отдельный uv-проект
 │   ├── pyproject.toml
@@ -60,7 +70,8 @@
 ├── hw4/README.md               # ДЗ4 — тесты
 ├── hw5/README.md               # ДЗ5 — трекинг экспериментов
 ├── hw6/README.md               # ДЗ6 — DVC-эксперименты и профилирование
-└── hw7/README.md               # ДЗ7 — реестр моделей и ONNX
+├── hw7/README.md               # ДЗ7 — реестр моделей и ONNX
+└── hw8/README.md               # ДЗ8 — Docker
 ```
 
 ## Два uv-проекта: что и откуда запускать
@@ -201,6 +212,43 @@ torch imported in this process: False
 PyTorch — `9.5e-07` при допуске `1e-05`, а `onnx-predict` считает ту же строку
 без импорта torch. Подробности — в [`hw7/README.md`](hw7/README.md).
 
+## ДЗ8: Docker
+
+```bash
+docker build -f docker/Dockerfile.serve -t mlops-serve:0.1.0 .
+docker build -f docker/Dockerfile.train -t mlops-train:0.1.0 .
+
+docker run -d --name mlops-serve -p 8000:8000 -v "%CD%/data:/models:ro" mlops-serve:0.1.0
+
+curl http://127.0.0.1:8000/health
+curl -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" -d "{\"features\": [[1.0, 2.0, 3.0]]}"
+```
+
+```text
+REPOSITORY      TAG     IMAGE ID       CREATED          SIZE
+mlops-train     0.1.0   5eb7fddeee92   2 minutes ago    2.7GB
+mlops-serve     0.1.0   cfe10c27033    10 minutes ago   407MB
+```
+
+```text
+> docker exec mlops-serve python -c "import torch"
+ModuleNotFoundError: No module named 'torch'
+```
+
+```text
+> curl -X POST http://127.0.0.1:8000/predict -d "{\"features\": [[1.0, 2.0, 3.0]]}"
+{"predictions":[5.087316513061523],"n_rows":1}
+```
+
+Два образа вместо одного: `mlops-serve` в 6.6 раза меньше тренерского и
+физически не содержит фреймворк обучения, поэтому `import torch` в нём падает.
+Граф приезжает по `:ro`-монтированию в `/models`, так что один и тот же образ
+обслуживает любую модель, продвинутую реестром; без монтирования сервис отвечает
+`503` с текстом, называющим исправление, и продолжает работать. Артефакты
+обучения уходят в том или в bind mount, процесс работает от `uid 1000`, а
+холодная сборка (`604.8 s` / `130.8 s`) сокращается до `5 s` благодаря порядку
+слоёв. Подробности — в [`hw8/README.md`](hw8/README.md).
+
 ## Полная проверка репозитория
 
 ```bash
@@ -220,6 +268,21 @@ uv run python -m mlops.cli profile --help
 uv run python -m mlops.debug
 uv run python -m mlops.benchmark --steps 40
 uv run dvc exp list -A
+
+# ДЗ8 (Docker)
+docker build -f docker/Dockerfile.serve -t mlops-serve:0.1.0 .
+docker build -f docker/Dockerfile.train -t mlops-train:0.1.0 .
+docker run -d --name mlops-serve -p 8000:8000 -v "%CD%/data:/models:ro" mlops-serve:0.1.0
+docker exec mlops-serve python -c "import torch"
+docker exec mlops-serve /bin/sh -c "touch /models/probe.txt; echo exit=$?"
+docker volume create mlops-artifacts
+docker run --rm -v mlops-artifacts:/app/data alpine ls -l /app/data
+docker stop mlops-serve
+docker start mlops-serve
+docker restart mlops-serve
+docker rm -f mlops-serve mlops-serve-novolume
+docker builder prune -f
+docker image prune -f
 
 # ДЗ1 (отдельный проект)
 cd hw1
