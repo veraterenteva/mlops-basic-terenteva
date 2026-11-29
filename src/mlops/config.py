@@ -77,6 +77,22 @@ class Paths:
         return self.data_dir / "metrics.json"
 
     @property
+    def history_csv(self) -> Path:
+        return self.data_dir / "history.csv"
+
+    @property
+    def predictions(self) -> Path:
+        return self.data_dir / "predictions.csv"
+
+    @property
+    def stats(self) -> Path:
+        return self.data_dir / "stats.json"
+
+    @property
+    def dataset(self) -> Path:
+        return self.data_dir / "dataset.json"
+
+    @property
     def params(self) -> Path:
         return self.root / "params.yaml"
 

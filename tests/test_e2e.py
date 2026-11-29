@@ -3,7 +3,9 @@
 Проверяется точка входа, которую DVC вызывает для каждой стадии. Тесты гоняют
 её так же, как пользователь: с флагами, во временной папке, и затем смотрят на
 результат на диске. Только этот уровень ловит ошибки связывания: неверные пути,
-забытый вызов стадии или расхождение аргументов CLI с ``dvc.yaml``.
+забытый вызов стадии или расхождение аргументов CLI с ``dvc.yaml``. Отдельно
+проверяется, что подкоманда ``stats`` печатает те же числа, которые записала
+prepare-стадия.
 """
 
 import json
@@ -19,9 +21,13 @@ EXPECTED_ARTEFACTS = (
     "train.csv",
     "test.csv",
     "scaler.json",
+    "stats.json",
+    "dataset.json",
     "model.pt",
     "history.json",
+    "history.csv",
     "metrics.json",
+    "predictions.csv",
 )
 
 
@@ -94,6 +100,24 @@ def test_cli_all_accepts_test_size_override(pipeline_root: Path) -> None:
     assert main(["--root", str(pipeline_root), "all", "--test-size", "0.3"]) == 0
     params_text = (pipeline_root / "params.yaml").read_text(encoding="utf-8")
     assert "test_size: 0.3" in params_text
+
+
+@pytest.mark.e2e
+def test_cli_stats_prints_prepared_summary(pipeline_root: Path, capsys) -> None:
+    main(["--root", str(pipeline_root), "all"])
+    # Вывод команды all не нужен: проверяем только ответ stats.
+    capsys.readouterr()
+
+    assert main(["--root", str(pipeline_root), "stats"]) == 0
+    output = capsys.readouterr().out
+    assert "rows=40" in output
+    assert "features=3" in output
+    assert "f0" in output
+
+    payload = json.loads(
+        (pipeline_root / "data" / "stats.json").read_text(encoding="utf-8")
+    )
+    assert payload["n_rows"] == 40
 
 
 @pytest.mark.e2e

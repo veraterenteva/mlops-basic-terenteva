@@ -8,10 +8,14 @@ prepare-стадия записывает ``data/train.csv`` и ``data/test.csv`
 относятся к одному запуску; если его нет (например, в тесте подан свой CSV),
 проверка пропускается.
 
-Файл `history.json` пишется рядом с моделью, поэтому на одну эпоху в нём один
-источник: ``<model_path>`` — веса, ``<model_path>/../history.json`` — история.
+Рядом с моделью лежат три файла: ``model.pt`` с весами,
+``history.json`` с историей по эпохам для MLflow и тестов и
+``history.csv`` с той же историей в плоском виде для графиков DVC. История
+пишется дважды, потому что DVC не умеет строить график по вложенному списку
+из JSON, а переделывать формат JSON пришлось бы вместе со всеми читателями.
 """
 
+import csv
 import json
 import random
 from pathlib import Path
@@ -89,6 +93,26 @@ def _fit(
     return history
 
 
+#: Порядок колонок в ``history.csv``; на него же опирается ``dvc.yaml``.
+HISTORY_COLUMNS = ("epoch", "train_loss", "val_loss", "r2")
+
+
+def write_history_csv(path: Path, epochs: list[dict[str, float]]) -> Path:
+    """Записывает историю по эпохам плоским CSV для ``dvc plots``.
+
+    DVC строит график по таблице, где на точку приходится одна строка с
+    колонкой ``x``, а вложенный список из JSON такого вида не даёт. Поэтому
+    та же история сохраняется второй раз в удобном для DVC виде.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(HISTORY_COLUMNS))
+        writer.writeheader()
+        for record in epochs:
+            writer.writerow({column: record[column] for column in HISTORY_COLUMNS})
+    return path
+
+
 def train_model(train_path: Path, model_path: Path, params: Params) -> dict:
     """Обучает регрессор, сохраняет модель и историю, возвращает историю.
 
@@ -129,4 +153,6 @@ def train_model(train_path: Path, model_path: Path, params: Params) -> dict:
     history_path = model_path.parent / "history.json"
     history_path.parent.mkdir(parents=True, exist_ok=True)
     history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
+
+    write_history_csv(model_path.parent / "history.csv", epochs)
     return history

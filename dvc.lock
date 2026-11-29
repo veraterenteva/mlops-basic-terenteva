@@ -5,12 +5,12 @@ stages:
     deps:
     - path: src/mlops/config.py
       hash: md5
-      md5: 21d8b5989941144b4a6e90e0b343cce9
-      size: 3207
+      md5: 17b41134789b6207243823780253ef60
+      size: 3597
     - path: src/mlops/generate.py
       hash: md5
-      md5: c94eba86e0c77423b0dbdf2bf5b09b80
-      size: 2682
+      md5: fbc9fbae42932e84e1fecc14de3826ba
+      size: 2749
     params:
       params.yaml:
         n_features: 3
@@ -31,21 +31,33 @@ stages:
       size: 15467
     - path: src/mlops/config.py
       hash: md5
-      md5: 21d8b5989941144b4a6e90e0b343cce9
-      size: 3207
+      md5: 17b41134789b6207243823780253ef60
+      size: 3597
     - path: src/mlops/data.py
       hash: md5
-      md5: a58d7393fcb4f83e6dc42cadedd9d17a
-      size: 8809
+      md5: 20d85e4ab5f7c24f1d14b548b29f6762
+      size: 13972
+    - path: src/mlops/provenance.py
+      hash: md5
+      md5: ca2642a7948d6022eb57c22cf3e1edb4
+      size: 3887
     params:
       params.yaml:
         seed: 42
         test_size: 0.2
     outs:
+    - path: data/dataset.json
+      hash: md5
+      md5: 9e6cef01f654cb31cb08a1b49038998f
+      size: 105
     - path: data/scaler.json
       hash: md5
       md5: 314b282af7bd835c48505cbb39789fdc
       size: 193
+    - path: data/stats.json
+      hash: md5
+      md5: 92f57134be3d6b4c61d64526fef46c51
+      size: 701
     - path: data/test.csv
       hash: md5
       md5: 5b385737b2e11f74a0aed16ef3b3fced
@@ -63,16 +75,16 @@ stages:
       size: 12559
     - path: src/mlops/data.py
       hash: md5
-      md5: a58d7393fcb4f83e6dc42cadedd9d17a
-      size: 8809
+      md5: 20d85e4ab5f7c24f1d14b548b29f6762
+      size: 13972
     - path: src/mlops/model.py
       hash: md5
-      md5: 25d087a2cd841b43383275d945e7f4c2
-      size: 5930
+      md5: 9e4160a751440ee67407047206a6971f
+      size: 6059
     - path: src/mlops/train.py
       hash: md5
-      md5: a0b633559e41ae232f709639df7b5979
-      size: 5597
+      md5: 4f157d80753d4dd766e26aecdae3db49
+      size: 7096
     params:
       params.yaml:
         batch_size: 32
@@ -84,6 +96,10 @@ stages:
         seed: 42
         weight_decay: 0.0001
     outs:
+    - path: data/history.csv
+      hash: md5
+      md5: 13857e563892063c58aa08b156be866b
+      size: 18690
     - path: data/history.json
       hash: md5
       md5: ea12c9f4fa49c615012241d8eadf9850
@@ -105,18 +121,22 @@ stages:
       size: 3158
     - path: src/mlops/evaluate.py
       hash: md5
-      md5: 33d963495e73a389f8bfcd2d8c0a7ef5
-      size: 1103
+      md5: c8abec97c3247e27300fbdc2256d8304
+      size: 2580
     - path: src/mlops/metrics.py
       hash: md5
-      md5: 49871ba9e16d67a11b2c0535491399ad
-      size: 2085
+      md5: 19d4cb84bc0099bbcf395442b6b123c2
+      size: 2141
     - path: src/mlops/model.py
       hash: md5
-      md5: 25d087a2cd841b43383275d945e7f4c2
-      size: 5930
+      md5: 9e4160a751440ee67407047206a6971f
+      size: 6059
     outs:
     - path: data/metrics.json
       hash: md5
       md5: 3d1198db3daeb6c53a7919aa2275c60b
       size: 124
+    - path: data/predictions.csv
+      hash: md5
+      md5: 6e7b404fe34ac556e310eeed42491767
+      size: 2358

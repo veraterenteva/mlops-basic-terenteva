@@ -17,6 +17,7 @@ stages:
     cmd: uv run python -m mlops.cli prepare
     deps:
       - src/mlops/data.py
+      - src/mlops/provenance.py
       - src/mlops/config.py
       - data/raw.csv
     params:
@@ -27,6 +28,8 @@ stages:
       - data/train.csv
       - data/test.csv
       - data/scaler.json
+      - data/stats.json
+      - data/dataset.json
 
   train:
     cmd: uv run python -m mlops.cli train
@@ -46,6 +49,7 @@ stages:
     outs:
       - data/model.pt
       - data/history.json
+      - data/history.csv
 
   evaluate:
     cmd: uv run python -m mlops.cli evaluate
@@ -55,6 +59,31 @@ stages:
       - src/mlops/model.py
       - data/test.csv
       - data/model.pt
+    outs:
+      - data/predictions.csv
+    # A *cached* metric is what `dvc exp show` can read back for an
+    # experiment revision. With `cache: false` the file stays in the working
+    # tree only, so every queued experiment reports `!` instead of its score.
     metrics:
-      - data/metrics.json:
-          cache: false
+      - data/metrics.json
+
+plots:
+  - Learning curve:
+      template: linear
+      x: epoch
+      y:
+        data/history.csv:
+          - train_loss
+          - val_loss
+      title: Learning curve
+      x_label: epoch
+      y_label: loss
+
+  - Predictions vs actual:
+      template: linear
+      x: actual
+      y:
+        data/predictions.csv: predicted
+      title: Predictions vs actual
+      x_label: actual
+      y_label: predicted

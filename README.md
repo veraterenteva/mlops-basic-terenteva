@@ -13,13 +13,14 @@
 | 3 | DVC | Установка DVC, remote, пайплайн и данные | [`hw3/README.md`](hw3/README.md) | ☑ |
 | 4 | Testing | Тесты пайплайна от юнит до e2e, покрытие в pytest | [`hw4/README.md`](hw4/README.md) | ☑ |
 | 5 | Experiment Tracking | MLflow: сервер, четыре рана, сравнение моделей | [`hw5/README.md`](hw5/README.md) | ☑ |
+| 6 | DVC-эксперименты и профилирование | Очередь экспериментов DVC, графики, torch.profiler, профиль памяти, нормы градиентов | [`hw6/README.md`](hw6/README.md) | ☑ |
 
 ## Структура репозитория
 
 ```text
 .
 ├── README.md
-├── pyproject.toml              # корневой uv-проект (ДЗ3, ДЗ4, ДЗ5)
+├── pyproject.toml              # корневой uv-проект (ДЗ3—ДЗ6)
 ├── uv.lock
 ├── .python-version
 ├── params.yaml                 # параметры пайплайна (DVC и MLflow)
@@ -29,8 +30,10 @@
 ├── src/
 │   └── mlops/                  # пайплайн: config, data, model, metrics,
 │                               #           generate, train, evaluate, cli,
-│                               #           tracking, experiment
-├── tests/                      # тесты ДЗ4 и ДЗ5 (unit, integration, e2e)
+│                               #           tracking, experiment,
+│                               #           provenance, profiling, diagnostics,
+│                               #           debug, benchmark
+├── tests/                      # тесты ДЗ4—ДЗ6 (unit, integration, e2e)
 │   ├── conftest.py
 │   ├── test_metrics.py
 │   ├── test_data.py
@@ -39,6 +42,8 @@
 │   ├── test_generate.py
 │   ├── test_stages.py
 │   ├── test_tracking.py
+│   ├── test_profiling.py
+│   ├── test_profiling_ext.py
 │   └── test_e2e.py
 ├── data/                       # артефакты пайплайна (под DVC)
 ├── hw1/                        # ДЗ1 — отдельный uv-проект
@@ -49,7 +54,8 @@
 ├── hw2/README.md               # ДЗ2 — описание веток и PR
 ├── hw3/README.md               # ДЗ3 — DVC
 ├── hw4/README.md               # ДЗ4 — тесты
-└── hw5/README.md               # ДЗ5 — трекинг экспериментов
+├── hw5/README.md               # ДЗ5 — трекинг экспериментов
+└── hw6/README.md               # ДЗ6 — DVC-эксперименты и профилирование
 ```
 
 ## Два uv-проекта: что и откуда запускать
@@ -60,7 +66,7 @@
 | Где запускать | Какой проект | Что запускается |
 | --- | --- | --- |
 | `cd hw1` | `hw1/pyproject.toml`, `hw1/uv.lock`, `hw1/.venv` | ДЗ1: `uv sync`, `uv run pytest`, `uv run python -m mlops_hw1`, `uv run ruff check .`, `uv run ty check` |
-| корень | корневой `pyproject.toml`, `uv.lock`, `.venv` | ДЗ3, ДЗ4 и ДЗ5: `uv sync`, `uv run dvc repro`, `uv run pytest`, `uv run mlflow server`, `uv run python -m mlops.cli track`, `uv run ruff check .`, `uv run ty check` |
+| корень | корневой `pyproject.toml`, `uv.lock`, `.venv` | ДЗ3—ДЗ6: `uv sync`, `uv run dvc repro`, `uv run pytest`, `uv run mlflow server`, `uv run python -m mlops.cli track`, `uv run dvc exp run --run-all`, `uv run python -m mlops.cli profile`, `uv run ruff check .`, `uv run ty check` |
 
 Корневой `pytest` собирает только `tests/` (`testpaths = ["tests"]`), поэтому
 тесты ДЗ1 из корня не запускаются.
@@ -148,10 +154,31 @@ DVC-пайплайна, поэтому `dvc repro` работает и без с
 (базовый, широкая сеть, большой шаг обучения, недообученная сеть), сравнение
 и разбор — в [`hw5/README.md`](hw5/README.md).
 
+## ДЗ6: DVC-эксперименты и профилирование
+
+```bash
+uv run dvc exp run --run-all --jobs 2
+uv run dvc plots show
+uv run python -m mlops.cli profile --steps 20 --output-dir profiling --check-nan
+```
+
+```text
+146 passed
+TOTAL  1235 stmts  70 miss  94%
+Required test coverage of 85% reached. Total coverage: 94.33%
+```
+
+Пайплайн обогащён версионируемыми артефактами (`stats.json`, `dataset.json`,
+`predictions.csv`, `history.csv`), шесть экспериментов поставлены в очередь
+DVC и сравнены таблицей, обучение профилировано `torch.profiler` по времени
+и памяти, нормы градиентов считаются и проверяются на `NaN`. В свипе
+победила базовая конфигурация `[16, 16]` с шагом 0.05: ни один вариант её не
+обошёл. Подробности — в [`hw6/README.md`](hw6/README.md).
+
 ## Полная проверка репозитория
 
 ```bash
-# ДЗ3, ДЗ4 и ДЗ5
+# ДЗ3—ДЗ6
 uv sync
 uv run pytest
 uv run ruff check .
@@ -159,6 +186,11 @@ uv run ruff format --check .
 uv run ty check
 uv run dvc repro
 uv run python -m mlops.cli track --help
+uv run python -m mlops.cli stats
+uv run python -m mlops.cli profile --help
+uv run python -m mlops.debug
+uv run python -m mlops.benchmark --steps 40
+uv run dvc exp list -A
 
 # ДЗ1 (отдельный проект)
 cd hw1

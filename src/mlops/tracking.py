@@ -10,6 +10,7 @@
 интерфейс MLflow и параметры DVC можно было сравнивать без перевода.
 """
 
+import json
 import os
 import socket
 import subprocess
@@ -236,27 +237,62 @@ def _git(root: Path, *args: str) -> str | None:
 
 
 def log_data_metadata(root: Path) -> None:
-    """Пишет md5-хеши трёх файлов данных, которые записал DVC.
+    """Пишет md5-хеши файлов данных и их форму в теги запуска.
 
     ``dvc.lock`` хранит хеш для каждого выхода стадии, поэтому достаточно
     пройти по всем стадиям один раз. Отсутствие lock-файла не ошибка: значит,
-    ``dvc repro`` ещё не запускали и записывать нечего.
+    ``dvc repro`` ещё не запускали и записывать нечего. Хеш отвечает на вопрос
+    «те же ли это байты», а число строк и колонок из ``data/dataset.json`` —
+    «тот же ли это объём»: по одному хешу через полгода не понять, было в
+    файле двадцать строк или двести тысяч.
     """
     lock_path = root / "dvc.lock"
-    if not lock_path.exists():
-        return
+    tags: dict[str, str] = {}
+    if lock_path.exists():
+        with lock_path.open(encoding="utf-8") as handle:
+            lock: Any = yaml.safe_load(handle)
+        if isinstance(lock, dict):
+            hashes = _collect_hashes(lock.get("stages") or {})
+            tags.update(
+                {
+                    tag: hashes[path]
+                    for path, tag in TRACKED_DATA_FILES.items()
+                    if path in hashes
+                }
+            )
 
-    with lock_path.open(encoding="utf-8") as handle:
-        lock: Any = yaml.safe_load(handle)
-    if not isinstance(lock, dict):
-        return
-
-    hashes = _collect_hashes(lock.get("stages") or {})
-    tags = {
-        tag: hashes[path] for path, tag in TRACKED_DATA_FILES.items() if path in hashes
-    }
+    tags.update(_fingerprint_tags(root))
     if tags:
         mlflow.set_tags(tags)
+
+
+def _fingerprint_tags(root: Path) -> dict[str, str]:
+    """Превращает ``data/dataset.json`` в теги ``dataset.<name>.<field>``.
+
+    Файл пишет стадия prepare, поэтому он есть ровно тогда, когда пайплайн
+    действительно прогоняли. Любая проблема — нет файла, битый JSON, не
+    словарь внутри — приводит к пропуску, а не к ошибке: метаданные трекера
+    не должны ломать успешное обучение.
+    """
+    path = root / "data" / "dataset.json"
+    if not path.exists():
+        return {}
+    try:
+        payload: Any = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+
+    name = str(payload.get("name") or "raw")
+    tags: dict[str, str] = {}
+    if payload.get("md5"):
+        tags[f"dataset.{name}.md5"] = str(payload["md5"])
+    for field in ("n_rows", "n_features"):
+        value = payload.get(field)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            tags[f"dataset.{name}.{field}"] = str(int(value))
+    return tags
 
 
 def _collect_hashes(stages: dict[str, Any]) -> dict[str, str]:

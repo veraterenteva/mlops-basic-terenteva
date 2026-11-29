@@ -5,6 +5,7 @@ __pycache__/
 build/
 dist/
 wheels/
+*.log
 
 # Virtual environments
 .venv/
@@ -24,6 +25,12 @@ htmlcov/
 # DVC: data artefacts are tracked by DVC, not by git
 /data/*
 !/data/.gitignore
+# DVC: generated plot HTML, rebuilt on demand by `dvc plots show`
+/dvc_plots/
+
+# Profiling: Chrome traces, CPU/memory tables and the debug runner's scratch
+# model are diagnostics, not artefacts of the model, so DVC must not track them
+/profiling/
 
 # MLflow: local tracking store, backend database and artefact root
 mlruns/

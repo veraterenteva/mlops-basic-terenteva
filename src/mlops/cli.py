@@ -8,13 +8,18 @@
 стадии и затем записывает результат в MLflow. MLflow импортируется лениво
 внутри этой ветки, так что обычная стадия не платит за импорт и не требует
 запущенного сервера.
+
+``profile`` — диагностическая команда и стадией DVC не является: она пишет в
+``profiling/``, который исключён из git, и иначе добавляла бы минуту
+инструментирования к каждому ``dvc repro`` без пользы для модели.
 """
 
 import argparse
+import json
 from pathlib import Path
 
 from mlops.config import DEFAULT_PARAMS, Paths, load_params
-from mlops.data import prepare_dataset
+from mlops.data import DatasetStats, load_stats, prepare_dataset
 from mlops.evaluate import evaluate_model
 from mlops.generate import generate_dataset
 from mlops.train import train_model
@@ -45,6 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("prepare", help="clean, split and scale the dataset")
     subparsers.add_parser("train", help="fit the PyTorch regressor")
     subparsers.add_parser("evaluate", help="score the model and write metrics")
+    subparsers.add_parser("stats", help="print the dataset summary from stats.json")
 
     all_stages = subparsers.add_parser("all", help="run every stage in order")
     all_stages.add_argument(
@@ -52,6 +58,28 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=None,
         help="override test_size from params.yaml",
+    )
+
+    profile_cmd = subparsers.add_parser(
+        "profile",
+        help="profile a short training loop with torch.profiler (diagnostic)",
+    )
+    profile_cmd.add_argument(
+        "--steps",
+        type=int,
+        default=20,
+        help="number of profiled optimisation steps (default: 20)",
+    )
+    profile_cmd.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("profiling"),
+        help="directory for the trace and the tables (default: profiling)",
+    )
+    profile_cmd.add_argument(
+        "--check-nan",
+        action="store_true",
+        help="report parameters with NaN/Inf gradients after the last backward",
     )
 
     track = subparsers.add_parser(
@@ -183,6 +211,175 @@ def _restore_pipeline_artefacts(paths: Paths) -> None:
     run_evaluate(paths)
 
 
+def _format_value(value: object) -> str:
+    """Печатает одно число для консольной таблицы."""
+    if value is None:
+        return "n/a"
+    if isinstance(value, float):
+        return f"{value:.6f}"
+    return str(value)
+
+
+def print_stats(stats: DatasetStats) -> None:
+    """Печатает ``stats.json`` компактной выровненной таблицей.
+
+    Первой строки хватает, чтобы отличить дымовой тест от настоящего запуска.
+    Ниже в том же виде идёт разбивка по признакам: так вывод читается в узком
+    терминале.
+    """
+    print(
+        f"rows={_format_value(stats.get('n_rows'))} "
+        f"features={_format_value(stats.get('n_features'))} "
+        f"duplicates={_format_value(stats.get('n_duplicates'))} "
+        f"missing={_format_value(stats.get('n_missing'))} "
+        f"target_mean={_format_value(stats.get('target_mean'))} "
+        f"target_std={_format_value(stats.get('target_std'))}"
+    )
+
+    per_feature = stats["per_feature"]
+    if not per_feature:
+        return
+
+    header = f"{'feature':<10} {'mean':>12} {'std':>12} {'min':>12} {'max':>12}"
+    print(header)
+    print("-" * len(header))
+    for column in per_feature:
+        print(
+            f"{column['name']:<10} "
+            f"{_format_value(column['mean']):>12} "
+            f"{_format_value(column['std']):>12} "
+            f"{_format_value(column['min']):>12} "
+            f"{_format_value(column['max']):>12}"
+        )
+
+
+def run_stats(paths: Paths) -> DatasetStats:
+    """Читает и печатает ``data/stats.json``, записанный стадией prepare."""
+    stats = load_stats(paths.stats)
+    print_stats(stats)
+    return stats
+
+
+#: Plain-language explanation of ``torch.profiler.schedule``.
+SCHEDULE_EXPLANATION = """\
+profiler schedule: wait=2 warmup=2 active=6 repeat=1
+  wait   = 2  steps are not recorded at all, the loop reaches its steady state
+  warmup = 2  the profiler is running but its results are thrown away, because
+              the first instrumented step pays a one-off setup cost
+  active = 6  only these steps are exported; they are the numbers below
+  repeat = 1  the wait/warmup/active cycle runs once, then profiling stops
+  Profiling fewer than wait+warmup+active steps would leave the trace empty."""
+
+
+def run_profile(
+    paths: Paths,
+    steps: int = 20,
+    output_dir: Path | None = None,
+    check_nan: bool = False,
+    wait: int = 2,
+    warmup: int = 2,
+    active: int = 6,
+    repeat: int = 1,
+) -> dict:
+    """Профилирует настоящий цикл обучения и пишет отчёты в ``profiling/``.
+
+    Нужен готовый ``data/train.csv`` от стадии prepare. Он именно требуется, а
+    не генерируется на месте: на данных, которых пайплайн не производил,
+    профайлер измерил бы другую программу.
+    """
+    from mlops.profiling import (
+        export_trace,
+        profile_memory,
+        profile_training_step,
+        resolve_device,
+        synchronize,
+    )
+
+    if not paths.train.exists():
+        raise FileNotFoundError(
+            f"train split not found: {paths.train} "
+            "(run `uv run python -m mlops.cli prepare` first)"
+        )
+
+    params = load_params(paths.params)
+    directory = Path("profiling") if output_dir is None else output_dir
+    directory.mkdir(parents=True, exist_ok=True)
+    device = resolve_device()
+    synchronize(device)
+
+    print(f"device: {device.type} (CUDA available: {torch_cuda_available()})")
+    print(SCHEDULE_EXPLANATION)
+    print()
+
+    result = profile_training_step(
+        paths.train,
+        params,
+        steps=steps,
+        wait=wait,
+        warmup=warmup,
+        active=active,
+        repeat=repeat,
+        trace_dir=directory / "traces",
+        device=device,
+    )
+
+    memory = profile_memory(paths.train, params, steps=max(3, min(steps, 10)))
+    trace_path = export_trace(directory / "traces", directory / "trace.json")
+
+    cpu_table = str(result["sorted_by_self_cpu"])
+    memory_table = str(result["memory_table"])
+    (directory / "cpu_table.txt").write_text(cpu_table, encoding="utf-8")
+    (directory / "memory_table.txt").write_text(memory_table, encoding="utf-8")
+    (directory / "gradient_norms.json").write_text(
+        json.dumps(result["gradient_norms"], indent=2),
+        encoding="utf-8",
+    )
+
+    print("top operators by self CPU time (self_cpu_time_total)")
+    print(cpu_table)
+    print()
+    print("memory, per-operator (self_cpu_memory_usage)")
+    print(memory_table)
+    print()
+    print("gradient norms after the last backward (L2 per parameter)")
+    print(json.dumps(gradient_norms_of(result), indent=2))
+    print()
+    print(
+        f"peak memory: {result['peak_memory_mb']:.2f} MB "
+        f"({result['peak_memory_source']})"
+    )
+    print(f"memory profiler events: {memory['event_count']}")
+    print(f"trace: {trace_path}")
+    if check_nan:
+        broken = result["non_finite_gradients"]
+        if broken:
+            print(f"non-finite gradients: {', '.join(broken)}")
+        else:
+            print("non-finite gradients: none (no NaN/Inf in any gradient)")
+
+    return {
+        "cpu_table": cpu_table,
+        "memory_table": memory_table,
+        "gradient_norms": result["gradient_norms"],
+        "non_finite_gradients": result["non_finite_gradients"],
+        "peak_memory_mb": result["peak_memory_mb"],
+        "trace_path": trace_path,
+    }
+
+
+def gradient_norms_of(result: dict) -> dict[str, float]:
+    """Достаёт нормы градиентов из результата замера обычными числами."""
+    raw = result["gradient_norms"]
+    return {str(name): float(value) for name, value in raw.items()}
+
+
+def torch_cuda_available() -> bool:
+    """Сообщает, доступна ли CUDA, не импортируя torch на уровне модуля."""
+    import torch
+
+    return torch.cuda.is_available()
+
+
 def _print_history(history: dict) -> None:
     """Печатает короткую сводку обучения вместо строки на эпоху."""
     epochs = history.get("epochs", [])
@@ -215,6 +412,15 @@ def main(argv: list[str] | None = None) -> int:
             metrics = run_evaluate(paths)
             for name, value in metrics.items():
                 print(f"{name}: {value:.6f}")
+        case "stats":
+            run_stats(paths)
+        case "profile":
+            run_profile(
+                paths,
+                steps=args.steps,
+                output_dir=args.output_dir,
+                check_nan=args.check_nan,
+            )
         case "all":
             metrics = run_all(paths, test_size=args.test_size)
             for name, value in metrics.items():

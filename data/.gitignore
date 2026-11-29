@@ -4,3 +4,7 @@
 /scaler.json
 /model.pt
 /history.json
+/history.csv
+/stats.json
+/predictions.csv
+/dataset.json

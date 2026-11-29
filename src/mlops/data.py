@@ -1,10 +1,14 @@
-"""Чтение, очистка, разбиение и масштабирование табличных данных."""
+"""Чтение, очистка, разбиение и масштабирование табличных данных, а также
+описательные статистики по исходной таблице."""
 
 import csv
 import json
+import math
 import random
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, TypedDict, cast
 
 
 @dataclass(frozen=True)
@@ -175,6 +179,117 @@ class StandardScaler:
         return cls(means=means, stds=stds)
 
 
+class FeatureStats(TypedDict):
+    """Описательные статистики одного столбца."""
+
+    name: str
+    mean: float | None
+    std: float | None
+    min: float | None
+    max: float | None
+
+
+class DatasetStats(TypedDict):
+    """Содержимое файла ``data/stats.json``."""
+
+    n_rows: int
+    n_features: int
+    per_feature: list[FeatureStats]
+    target_mean: float | None
+    target_std: float | None
+    n_duplicates: int
+    n_missing: int
+
+
+def _column_stats(values: Sequence[float]) -> dict[str, float | None]:
+    """Сводит один столбец, пропуская нечисловые значения.
+
+    Если конечных значений в столбце нет, возвращается ``None``, а не ``NaN``:
+    ``json.dumps`` охотно запишет голый ``NaN``, который не является
+    корректным JSON, и тогда ``stats.json`` не прочитает ни один строгий
+    разборщик, включая DVC.
+    """
+    finite = [value for value in values if math.isfinite(value)]
+    if not finite:
+        return {"mean": None, "std": None, "min": None, "max": None}
+
+    mean = sum(finite) / len(finite)
+    variance = sum((value - mean) ** 2 for value in finite) / len(finite)
+    return {
+        "mean": mean,
+        "std": variance**0.5,
+        "min": min(finite),
+        "max": max(finite),
+    }
+
+
+def dataset_stats(dataset: Dataset) -> DatasetStats:
+    """Возвращает описание набора данных, пригодное для JSON.
+
+    Эти числа prepare-стадия записывает в ``data/stats.json``. Они отвечают на
+    вопросы, которые возникают, когда метрика кажется странной: сколько было
+    строк, каким был разброс по каждому признаку, есть ли дубли и пропуски, как
+    выглядела цель до того, как её увидела модель. Один md5 от DVC доказывает
+    только, что байты не менялись, и ничего не говорит о том, правдоподобен ли
+    запуск.
+    """
+    columns = [
+        [row[index] for row in dataset.features] for index in range(dataset.n_features)
+    ]
+    per_feature: list[FeatureStats] = []
+    for name, column in zip(dataset.feature_names, columns, strict=True):
+        summary = _column_stats(column)
+        per_feature.append(
+            FeatureStats(
+                name=name,
+                mean=summary["mean"],
+                std=summary["std"],
+                min=summary["min"],
+                max=summary["max"],
+            )
+        )
+
+    target = _column_stats(dataset.targets)
+
+    seen: set[tuple[float, ...]] = set()
+    duplicates = 0
+    missing = 0
+    for features, target_value in zip(dataset.features, dataset.targets, strict=True):
+        key = (*features, target_value)
+        if not all(math.isfinite(value) for value in key):
+            missing += 1
+        if key in seen:
+            duplicates += 1
+        else:
+            seen.add(key)
+
+    return DatasetStats(
+        n_rows=len(dataset),
+        n_features=dataset.n_features,
+        per_feature=per_feature,
+        target_mean=target["mean"],
+        target_std=target["std"],
+        n_duplicates=duplicates,
+        n_missing=missing,
+    )
+
+
+def save_stats(path: Path, stats: DatasetStats) -> None:
+    """Записывает статистики набора данных в JSON."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(stats, indent=2), encoding="utf-8")
+
+
+def load_stats(path: Path) -> DatasetStats:
+    """Читает ``stats.json``, записанный :func:`save_stats`."""
+    if not path.exists():
+        raise FileNotFoundError(f"stats file not found: {path}")
+    payload: Any = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("stats file must contain a JSON object")
+    return cast("DatasetStats", payload)
+
+
 def write_dataset(path: Path, dataset: Dataset) -> None:
     """Записывает набор данных обратно в CSV."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -206,8 +321,16 @@ def prepare_dataset(
 
     Масштабировщик обучается только на train-части: если считать средние по
     всей выборке, тестовая часть повлияет на обучение через эти статистики.
+    Рядом со сплитами остаются ``stats.json`` и ``dataset.json``.
     """
-    dataset = clean(load_csv(raw_path))
+    from mlops.provenance import file_fingerprint
+
+    raw = load_csv(raw_path)
+    # Статистики считаются по сырой таблице, до чистки: так число дублей и
+    # пропусков описывает исходный файл, а не работу чистильщика.
+    stats = dataset_stats(raw)
+
+    dataset = clean(raw)
     splits = train_test_split(dataset, test_size=test_size, seed=params_seed)
     scaler = StandardScaler.fit(splits.train)
 
@@ -218,5 +341,11 @@ def prepare_dataset(
     write_dataset(train_path, scaler.transform(splits.train))
     write_dataset(test_path, scaler.transform(splits.test))
     save_scaler(scaler_path, scaler)
+    save_stats(data_dir / "stats.json", stats)
+
+    fingerprint = file_fingerprint(raw_path, name="raw")
+    (data_dir / "dataset.json").write_text(
+        json.dumps(fingerprint, indent=2), encoding="utf-8"
+    )
 
     return train_path, test_path, scaler_path
