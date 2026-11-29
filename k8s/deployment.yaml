@@ -31,19 +31,35 @@ spec:
         runAsUser: 1000
       containers:
         - name: mlops-serve
-          image: mlops-serve:0.1.0
+          image: mlops-serve:0.1.2
           # Образ загружен в узлы через kind load, в реестре его нет; с Always
-          # узел пошёл бы в Docker Hub и не нашёл бы тег.
+          # узел пошёл бы в Docker Hub и не нашёл бы тег. Версия 0.1.2 — первая
+          # с проверкой ключа доступа, описания пода из ДЗ10 её не знают.
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 8000
               protocol: TCP
           env:
+            # Путь к графу берётся из ConfigMap, а не пишется здесь: значение
+            # одно и то же для всех копий, и менять его нужно в одном месте.
             - name: MLOPS_MODEL_PATH
-              value: /models/model.onnx
+              valueFrom:
+                configMapKeyRef:
+                  name: mlops-serve-config
+                  key: MLOPS_MODEL_PATH
             - name: MLOPS_LOG_LEVEL
-              value: INFO
+              valueFrom:
+                configMapKeyRef:
+                  name: mlops-serve-config
+                  key: MLOPS_LOG_LEVEL
+            # Ключ доступа берётся из Secret. В манифесте лежит только ссылка на
+            # объект: самого значения в файле нет, и в git его тоже нет.
+            - name: MLOPS_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: mlops-serve-secret
+                  key: MLOPS_API_KEY
           # Проба готовности: живой ли под и можно ли отправлять на него трафик.
           # Быстрая и частая, потому что вывести под из балансировки дёшево.
           readinessProbe:
@@ -75,14 +91,13 @@ spec:
           volumeMounts:
             - name: models
               mountPath: /models/model.onnx
-              # subPath монтирует ключ ConfigMap одним файлом, а не каталогом:
-              # путь /models/model.onnx остаётся тем же, что в ДЗ8.
+              # subPath монтирует один файл из тома, а не каталог: путь
+              # /models/model.onnx остаётся тем же, что в ДЗ8 и ДЗ10.
               subPath: model.onnx
               readOnly: true
       volumes:
-        # Модель приезжает из ConfigMap: граф весит 2348 байт и влезает в него.
-        # Для настоящей модели так нельзя — её место в объектном хранилище или
-        # в PersistentVolumeClaim.
+        # Модель приезжает из заявки на хранилище, а не из ConfigMap. Заявка
+        # переживает под: новый под видит тот же файл без повторной загрузки.
         - name: models
-          configMap:
-            name: mlops-model
+          persistentVolumeClaim:
+            claimName: mlops-models
