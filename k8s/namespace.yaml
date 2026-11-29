@@ -1,0 +1,18 @@
+# Две области внутри одного кластера: stage для проверки и production для
+# рабочей версии. Одинаковые имена в них не конфликтуют, а убрать среду можно
+# одной командой, не задев соседнюю.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: stage
+  labels:
+    app.kubernetes.io/part-of: mlops-basic
+    environment: stage
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: production
+  labels:
+    app.kubernetes.io/part-of: mlops-basic
+    environment: production

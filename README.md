@@ -16,6 +16,9 @@
 | 6 | DVC-эксперименты и профилирование | Очередь экспериментов DVC, графики, torch.profiler, профиль памяти, нормы градиентов | [`hw6/README.md`](hw6/README.md) | ☑ |
 | 7 | [Model Registry и ONNX](hw7/README.md) | Версии и алиасы champion/challenger, откат, экспорт в ONNX с проверкой паритета | ☑ |
 | 8 | [Docker](hw8/README.md) | Два образа: обучение и инференс без torch, волюмы, non-root, кэш слоёв | ☑ |
+| 10 | [Kubernetes](hw10/README.md) | kind-кластер, Deployment и Service, самовосстановление, раскатка 0.1.1 и откат, namespaces | ☑ |
+
+ДЗ9 (docker compose) пропущено по согласованию — поэтому в таблице нет строки 9.
 
 ## Структура репозитория
 
@@ -59,6 +62,12 @@
 │   ├── requirements-serve.txt
 │   └── requirements-train.txt
 ├── .dockerignore               # ДЗ8 — что не попадает в контекст сборки
+├── k8s/                        # ДЗ10 — манифесты кластера
+│   ├── kind-config.yaml        #    1 control plane + 3 worker, node image, порт 30080
+│   ├── namespace.yaml          #    stage и production
+│   ├── pod.yaml                #    голый под — контрастный объект
+│   ├── deployment.yaml         #    3 реплики, пробы, ConfigMap с моделью
+│   └── service.yaml            #    NodePort 30080 и DNS-имя
 ├── data/                       # артефакты пайплайна (под DVC)
 ├── hw1/                        # ДЗ1 — отдельный uv-проект
 │   ├── pyproject.toml
@@ -71,7 +80,8 @@
 ├── hw5/README.md               # ДЗ5 — трекинг экспериментов
 ├── hw6/README.md               # ДЗ6 — DVC-эксперименты и профилирование
 ├── hw7/README.md               # ДЗ7 — реестр моделей и ONNX
-└── hw8/README.md               # ДЗ8 — Docker
+├── hw8/README.md               # ДЗ8 — Docker
+└── hw10/README.md              # ДЗ10 — Kubernetes
 ```
 
 ## Два uv-проекта: что и откуда запускать
@@ -249,6 +259,53 @@ ModuleNotFoundError: No module named 'torch'
 холодная сборка (`604.8 s` / `130.8 s`) сокращается до `5 s` благодаря порядку
 слоёв. Подробности — в [`hw8/README.md`](hw8/README.md).
 
+## ДЗ10: Kubernetes
+
+```bash
+kind create cluster --config k8s/kind-config.yaml
+kind load docker-image mlops-serve:0.1.0 --name mlops
+kubectl create configmap mlops-model -n stage --from-file=model.onnx=data/model.onnx
+kubectl apply -f k8s/ -n stage
+kubectl get pods -n stage -o wide
+curl -s http://localhost:30080/health
+```
+
+```text
+$ kubectl get nodes
+NAME                  STATUS   ROLES           AGE   VERSION
+mlops-control-plane   Ready    control-plane   74s   v1.32.2
+mlops-worker          Ready    <none>          59s   v1.32.2
+mlops-worker2         Ready    <none>          59s   v1.32.2
+mlops-worker3         Ready    <none>          59s   v1.32.2
+```
+
+```text
+$ kubectl get deploy -n stage
+NAME          READY   UP-TO-DATE   AVAILABLE   AGE
+mlops-serve   3/3     1            3           2m14s
+```
+
+```text
+$ curl -s -i http://localhost:30080/health
+HTTP/1.1 200 OK
+{"status":"ok","model_path":"/models/model.onnx","n_features":3,"opset":20,"providers":["CPUExecutionProvider"]}
+```
+
+Кластер — четыре контейнера `kindest/node:v1.32.2` (control plane и три
+worker-а) на одном ядре WSL 2, то есть Kubernetes-in-Docker без единой
+виртуальной машины на узел. Образ доставлен в узлы через `kind load`, потому
+что реестра нет, а модель — ConfigMap-ом в 2 348 байт, смонтированным
+`subPath`-ом файлом, чтобы путь `/models/model.onnx` совпадал с ДЗ8. Голый
+под удаляется навсегда (`ownerReferences` пуст), а Deployment из трёх реплик
+восстанавливает убитый под за 3 секунды, и его три пода разъехались по трём
+worker-узлам. Раскатка на несуществующий тег дала `ImagePullBackOff`
+при `READY 3/3` — `maxUnavailable: 0` не дал уронить здоровые поды; откат и
+раскатка на `0.1.1` подтверждены `rollout history` (ревизии 1→4, причём
+ревизия 1 израсходована первым откатом) и `MLOPS_APP_VERSION=0.1.1` внутри
+пода. Второй namespace не принял тот же манифест: `NodePort` кластерный, а не
+namespace-локальный. Подробности, включая ловушку с cgroup v1 и падение
+`kubeadm` на `kindest/node:v1.37.0`, — в [`hw10/README.md`](hw10/README.md).
+
 ## Полная проверка репозитория
 
 ```bash
@@ -283,6 +340,29 @@ docker restart mlops-serve
 docker rm -f mlops-serve mlops-serve-novolume
 docker builder prune -f
 docker image prune -f
+
+# ДЗ10 (Kubernetes)
+kind create cluster --config k8s/kind-config.yaml
+kubectl cluster-info --context kind-mlops
+kubectl get nodes -o wide
+docker ps --format "{{.Names}}\t{{.Image}}"
+kubectl apply -f k8s/namespace.yaml
+kubectl get namespaces
+kind load docker-image mlops-serve:0.1.0 --name mlops
+docker exec mlops-control-plane crictl images
+kubectl create configmap mlops-model -n stage --from-file=model.onnx=data/model.onnx
+kubectl apply -f k8s/ -n stage
+kubectl get deploy,pods,svc,endpoints -n stage -o wide
+curl -s -i http://localhost:30080/health
+kubectl delete pod mlops-serve-6cbfd88864-s4ggs -n stage
+kubectl scale deployment mlops-serve --replicas=5 -n stage
+kubectl set image deployment/mlops-serve mlops-serve=mlops-serve:0.1.1 -n stage
+kubectl rollout status deployment/mlops-serve -n stage --timeout=120s
+kubectl rollout history deployment/mlops-serve -n stage
+kubectl rollout undo deployment/mlops-serve -n stage
+kubectl exec deploy/mlops-serve -n stage -- env
+kubectl delete namespace stage production --timeout=120s
+kind delete cluster --name mlops
 
 # ДЗ1 (отдельный проект)
 cd hw1

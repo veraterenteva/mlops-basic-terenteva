@@ -1,0 +1,34 @@
+# Голый под — контрастный объект: у него нет владельца, поэтому после удаления
+# его никто не восстановит. Модель сюда намеренно не смонтирована, и /health
+# отвечает 503 — так выглядит живой под без графа.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mlops-serve-standalone
+  labels:
+    app: mlops-serve-standalone
+    app.kubernetes.io/part-of: mlops-basic
+spec:
+  containers:
+    - name: mlops-serve
+      image: mlops-serve:0.1.0
+      # Образ положен в узлы через kind load, в реестре его нет: с Always
+      # kubelet пошёл бы в Docker Hub и не нашёл бы тег.
+      imagePullPolicy: IfNotPresent
+      ports:
+        - name: http
+          containerPort: 8000
+          protocol: TCP
+      env:
+        # Путь задан явно, чтобы в тексте 503 было видно, какого файла нет.
+        - name: MLOPS_MODEL_PATH
+          value: /models/model.onnx
+      # Тома с моделью нет намеренно: каталог /models в образе пуст.
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+  restartPolicy: Always

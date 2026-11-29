@@ -17,9 +17,13 @@ ARG APP_VERSION=0.1.0
 # PYTHONUNBUFFERED: без него stdout в контейнере буферизуется блоками, и
 #   `docker logs` молчит до выхода процесса.
 # MLOPS_MODEL_PATH: граф приезжает монтированием, а не копированием.
+# MLOPS_APP_VERSION: версия из build-arg, но доступная в работающем поде.
+#   LABEL читается только `docker image inspect` на машине, где образ есть,
+#   поэтому раскатку иначе не проверить изнутри кластера.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     MLOPS_MODEL_PATH=/models/model.onnx \
+    MLOPS_APP_VERSION=${APP_VERSION} \
     PYTHONPATH=/app/src
 
 WORKDIR /app

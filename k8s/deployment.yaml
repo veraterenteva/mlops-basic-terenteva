@@ -1,0 +1,88 @@
+# Deployment: описание «сколько копий пода должно работать». Kubernetes сам
+# поддерживает это число, поэтому удалённый под заменяется, а не исчезает.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlops-serve
+  labels:
+    app: mlops-serve
+    app.kubernetes.io/part-of: mlops-basic
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: mlops-serve
+  # maxUnavailable: 0 — рабочая копия не выключается ради ещё не поднявшейся,
+  # maxSurge: 1 — на время раскатки разрешена одна лишняя копия.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  # Столько прошлых ReplicaSet-ов хранится, чтобы было куда откатываться.
+  revisionHistoryLimit: 10
+  template:
+    metadata:
+      labels:
+        app: mlops-serve
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: mlops-serve
+          image: mlops-serve:0.1.0
+          # Образ загружен в узлы через kind load, в реестре его нет; с Always
+          # узел пошёл бы в Docker Hub и не нашёл бы тег.
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: MLOPS_MODEL_PATH
+              value: /models/model.onnx
+            - name: MLOPS_LOG_LEVEL
+              value: INFO
+          # Проба готовности: живой ли под и можно ли отправлять на него трафик.
+          # Быстрая и частая, потому что вывести под из балансировки дёшево.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+            successThreshold: 1
+          # Проба живости: не завис ли процесс. Медленнее намеренно —
+          # перезапуск здорового пода хуже, чем поздний перезапуск зависшего.
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: models
+              mountPath: /models/model.onnx
+              # subPath монтирует ключ ConfigMap одним файлом, а не каталогом:
+              # путь /models/model.onnx остаётся тем же, что в ДЗ8.
+              subPath: model.onnx
+              readOnly: true
+      volumes:
+        # Модель приезжает из ConfigMap: граф весит 2348 байт и влезает в него.
+        # Для настоящей модели так нельзя — её место в объектном хранилище или
+        # в PersistentVolumeClaim.
+        - name: models
+          configMap:
+            name: mlops-model
