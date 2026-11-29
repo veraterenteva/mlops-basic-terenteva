@@ -156,9 +156,8 @@ def _windows_peak_working_set_mb() -> float | None:
     бит, и следующий вызов завершается с ошибкой ``ERROR_INVALID_HANDLE``.
     Без объявленных прототипов функция не падает, а молча отдаёт ноль.
     """
-    try:
-        windll = ctypes.windll  # type: ignore[attr-defined]
-    except AttributeError:  # pragma: no cover - only on non-Windows interpreters
+    windll = getattr(ctypes, "windll", None)
+    if windll is None:  # pragma: no cover - only on non-Windows interpreters
         return None
 
     kernel32 = windll.kernel32
