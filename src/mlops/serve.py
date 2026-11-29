@@ -9,10 +9,16 @@ Opset сервис читает из файла сам: onnxruntime не отд�
 пакет onnx ради одного целого числа в контейнер не нужен. Неудачная загрузка
 графа не валит процесс: /health отвечает 503, и это состояние «не готов»,
 которое можно перерасти.
+
+Доступ к /predict можно закрыть общим ключом из ``MLOPS_API_KEY``: если
+переменная пуста или не задана, сервис ведёт себя как раньше. /health при
+закрытом /predict остаётся открытым, иначе пробы готовности перестали бы
+проходить.
 """
 
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 import sys
@@ -25,12 +31,18 @@ from typing import Any
 
 import numpy as np
 import onnxruntime as ort
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 #: Переменная окружения с путём к графу внутри контейнера.
 MODEL_PATH_ENV = "MLOPS_MODEL_PATH"
+
+#: Переменная окружения с общим ключом доступа; пустая — авторизации нет.
+API_KEY_ENV = "MLOPS_API_KEY"
+
+#: Заголовок, в котором клиент присылает ключ.
+API_KEY_HEADER = "X-API-Key"
 
 #: Куда сервисный образ ждёт монтирование модели, а не COPY.
 DEFAULT_MODEL_PATH = "/models/model.onnx"
@@ -317,6 +329,48 @@ def _predict(graph: LoadedGraph, rows: list[list[float]]) -> list[float]:
     return [float(value) for value in np.asarray(raw).reshape(-1)]
 
 
+# Ключ доступа к /predict
+# =======================
+
+
+def api_key() -> str:
+    """Вернуть настроенный ключ, читая ``MLOPS_API_KEY`` при каждом вызове.
+
+    Пустая строка означает «авторизация выключена». Переменная читается лениво,
+    чтобы тест мог включить и выключить ключ без перезагрузки модуля, как это
+    уже сделано для пути к графу.
+    """
+    return os.environ.get(API_KEY_ENV, "").strip()
+
+
+def require_api_key(request: Request) -> None:
+    """Отклонить запрос без верного ``X-API-Key``, если ключ настроен.
+
+    Сравнение идёт через :func:`hmac.compare_digest`: обычное ``==`` выходит из
+    цикла на первом несовпавшем байте, и по времени ответа ключ можно подбирать
+    посимвольно. Для лабораторного ключа это перестраховка, но она ничего не
+    стоит и не оставляет в коде места, где о ней забыли.
+    """
+    expected = api_key()
+    if not expected:
+        return
+    provided = request.headers.get(API_KEY_HEADER, "")
+    if not hmac.compare_digest(provided, expected):
+        LOGGER.warning(
+            "rejected %s %s: missing or wrong %s header",
+            request.method,
+            request.url.path,
+            API_KEY_HEADER,
+        )
+        raise HTTPException(
+            status_code=401,
+            detail=(
+                f"missing or wrong {API_KEY_HEADER} header: this deployment "
+                f"requires the shared key from {API_KEY_ENV}"
+            ),
+        )
+
+
 # Приложение
 # ==========
 
@@ -415,8 +469,18 @@ def health() -> Any:
 
 
 @app.post("/predict", response_model=PredictResponse)
-def predict(payload: PredictRequest, request: Request) -> PredictResponse:
-    """Посчитать батч, сверяя ширину и пустоту с самим графом."""
+def predict(
+    payload: PredictRequest,
+    request: Request,
+    _: None = Depends(require_api_key),
+) -> PredictResponse:
+    """Посчитать батч, сверяя ширину и пустоту с самим графом.
+
+    Проверка ключа стоит зависимостью, а не первой строкой тела: так она видна
+    в описании ручки и выполняется до разбора тела. Без настроенного ключа
+    :func:`require_api_key` ничего не делает, и ручка остаётся открытой, как в
+    ДЗ8.
+    """
     rows = [[float(value) for value in row] for row in payload.features]
     request.state.rows = len(rows)
 
