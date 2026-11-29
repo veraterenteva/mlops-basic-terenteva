@@ -147,6 +147,73 @@ def test_predict_rejects_a_row_that_is_not_a_list_of_numbers(
     assert response.status_code == 422
 
 
+# Ключ доступа
+# ============
+
+
+@pytest.fixture
+def keyed(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Включить авторизацию и вернуть тот ключ, который ждёт сервис."""
+    value = "demo-key-123"
+    monkeypatch.setenv(serve.API_KEY_ENV, value)
+    return value
+
+
+@pytest.mark.integration
+def test_predict_stays_open_when_no_key_is_configured(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Пустая переменная означает прежнее поведение, а не отказ всем."""
+    monkeypatch.delenv(serve.API_KEY_ENV, raising=False)
+
+    response = client.post("/predict", json={"features": [ROWS[0]]})
+
+    assert response.status_code == 200
+    assert response.json()["n_rows"] == 1
+
+
+@pytest.mark.unit
+def test_predict_without_the_header_is_a_401(client: TestClient, keyed: str) -> None:
+    response = client.post("/predict", json={"features": [ROWS[0]]})
+
+    assert response.status_code == 401
+    assert serve.API_KEY_HEADER in response.json()["detail"]
+
+
+@pytest.mark.unit
+def test_predict_with_a_wrong_header_is_a_401(client: TestClient, keyed: str) -> None:
+    response = client.post(
+        "/predict",
+        json={"features": [ROWS[0]]},
+        headers={serve.API_KEY_HEADER: "not-the-key"},
+    )
+
+    assert response.status_code == 401
+
+
+@pytest.mark.integration
+def test_predict_with_the_right_header_is_a_200(client: TestClient, keyed: str) -> None:
+    response = client.post(
+        "/predict",
+        json={"features": ROWS},
+        headers={serve.API_KEY_HEADER: keyed},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["n_rows"] == len(ROWS)
+
+
+@pytest.mark.integration
+def test_health_stays_open_when_the_key_is_configured(
+    client: TestClient, keyed: str
+) -> None:
+    """Пробы готовности ходят без заголовка, поэтому /health закрывать нельзя."""
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+
 # Failure modes
 # =============
 
